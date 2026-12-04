@@ -30,7 +30,7 @@
    - VOICE: welcomes new people and thanks followers / gifters (browser text-to-speech).
    Events come from TikFinity's desktop Event API (WebSocket, default ws://localhost:21213).
    URL options: ?demo=1 fake viewers   ?reset=1 new city   ?sound=0 no blips   ?voice=0 no voice
-                ?voicename=Andrew  ?rate=0.95  ?nuke=0  ?fps=60 (default 30, easier on laptops)
+                ?voicename=Andrew  ?rate=0.95  ?vol=0.45 (voice loudness)  ?nuke=0  ?fps=60 (default 30, easier on laptops)
                 ?blocks=5 bigger city (225 plots)   ?debug=1 connection status   ?ws=ws://host:port
    Test keys (click the page first): H house · C comment · L likes · F follow · S share
                 1-6 the six menu gifts · X nuke · V voice test · R/N/U/T/W rain/snow/sun/storm/wind · K night/day
@@ -106,7 +106,7 @@ function boom() {
 }
 
 /* ---------------- voice (browser text-to-speech) ---------------- */
-const VOICE_ON = Q.get('voice') !== '0' && 'speechSynthesis' in window, VOICE_PICK = (Q.get('voicename') || '').toLowerCase(), RATE = Number(Q.get('rate') || 0.95);
+const VOICE_ON = Q.get('voice') !== '0' && 'speechSynthesis' in window, VOICE_PICK = (Q.get('voicename') || '').toLowerCase(), RATE = Number(Q.get('rate') || 0.95), VOL = clamp(Number(Q.get('vol') || 0.45), 0, 1);   // voice loudness 0-1 (?vol=0.3 quieter)
 let voice = null, speakUntil = 0, lastGreet = -99, needClick = false;
 const vq = { say: [], house: [], follow: [], share: [], gift: [], greet: [] };
 function pickVoice() {
@@ -125,7 +125,7 @@ function names(a) { const n = [...new Set(a)]; return n.length === 1 ? n[0] : n.
 function giftWords(name, count) { if (count <= 1) return `the ${name}`; const plural = /\s/.test(name) || /s$/i.test(name) ? `${name} gifts` : `${name}s`; return `the ${count} ${plural}`; }
 function say(line, first) { if (!VOICE_ON) return; if (first) vq.say.unshift(line); else vq.say.push(line); if (vq.say.length > 5) vq.say.splice(first ? 5 : 1, 1); }
 function speak(text) {
-  if (!voice) return; const u = new SpeechSynthesisUtterance(text); u.voice = voice; u.lang = voice.lang; u.rate = RATE; u.pitch = 1.05; u.volume = 1;
+  if (!voice) return; const u = new SpeechSynthesisUtterance(text); u.voice = voice; u.lang = voice.lang; u.rate = RATE; u.pitch = 1.05; u.volume = VOL;
   u.onend = () => { speakUntil = 0; }; u.onerror = (e) => { speakUntil = 0; if (e.error === 'not-allowed') { needClick = true; vq.say.unshift(text); } };
   speakUntil = T + 2 + text.length * 0.085; if (window.__spoken) window.__spoken.push(text); speechSynthesis.speak(u);
 }
