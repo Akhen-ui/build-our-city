@@ -530,9 +530,14 @@ addEventListener('keydown', (e) => { const k = e.key.toLowerCase(), m = { c: 'ch
 /* ---------------- main loop ---------------- */
 let last = performance.now(), fpsShown = 0, fpsCount = 0, fpsT = 0;
 // the knockback happens right after the monster disappears (so its text never covers the monster)
+let pruneT = 0;
+function prunePeople() {   // people leave 60 s after their last comment, like or gift
+  if (T - pruneT < 1) return; pruneT = T; for (const [id, q] of people) if (T - q.seen > 60) people.delete(id);
+}
 function frame(now) {
   requestAnimationFrame(frame); const el = now - last; if (el < 1000 / FPS - 2) return; last = now;
   const dt = Math.min(0.06, el / 1000); T += dt; fpsCount++; if (T - fpsT > 1) { fpsShown = fpsCount; fpsCount = 0; fpsT = T; }
+  prunePeople();
   // speed: a normal runner's pace, faster when the chat cheers, slower in the dark
   impulse = Math.max(0, impulse - dt * 0.6); const cpm = cpmNow();
   let mult = 1 + Math.min(0.6, cpm * 0.006 + impulse * 0.06); if (light < 15) mult *= 0.75; if (evOn('slime')) mult *= 0.75; if (evOn('rush')) mult *= 1.3; if (evOn('blackout')) mult *= 0.8;

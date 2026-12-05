@@ -1049,6 +1049,10 @@ function hud() {
 
 /* ---------------- main loop (30 fps by default to go easy on the laptop) ---------------- */
 let last = performance.now(), acc = 0, fpsShown = 0, fpsCount = 0, fpsT = 0;
+let pruneT = 0;
+function prunePeople() {   // people leave 60 s after their last comment, like or gift
+  if (T - pruneT < 1) return; pruneT = T; for (const [id, q] of people) if (T - q.seen > 60) people.delete(id);
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const el = now - last; if (el < 1000 / FPS - 2) return; last = now;
@@ -1058,7 +1062,7 @@ function frame(now) {
   for (const p of people.values()) walk(p, dt);
   for (let i = 0; i < cars.length; i++) { const c = cars[i]; c.t += c.dir * c.v * dt; if (c.t < -1.5 || c.t > N + 1.5) cars[i] = newCar(true); }
   updateCam(dt);
-  eventsTick(dt);
+  eventsTick(dt); prunePeople();
   sky(); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); hud();
   if (T - lastSave > 2) { lastSave = T; save(); }
 }
