@@ -636,18 +636,25 @@ function giftIcon(k, x, y) {
 }
 function houseBanner() {   // big, pulsing "COMMENT HOUSE" so new viewers see it right away
   const pulse = 1 + 0.04 * Math.sin(T * 5), glow = 0.5 + 0.5 * Math.sin(T * 5);
-  X.save(); X.translate(540, 462); X.scale(pulse, pulse);
-  X.shadowColor = `rgba(255,92,138,${0.6 + 0.4 * glow})`; X.shadowBlur = 30;
-  X.fillStyle = PINK; rr(X, -440, -36, 880, 72, 36); X.fill(); X.shadowBlur = 0;
-  X.strokeStyle = '#ffffff'; X.lineWidth = 4; X.stroke();
-  X.font = `900 38px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle'; X.fillStyle = '#ffffff';
-  X.fillText('💬 Comment HOUSE → get your own house! 🏠', 0, 2, 850);
+  X.save(); X.translate(540, 484); X.scale(pulse, pulse);
+  X.shadowColor = `rgba(255,92,138,${0.6 + 0.4 * glow})`; X.shadowBlur = 36;
+  X.fillStyle = PINK; rr(X, -500, -62, 1000, 124, 44); X.fill(); X.shadowBlur = 0;
+  X.strokeStyle = '#ffffff'; X.lineWidth = 5; X.stroke();
+  X.textAlign = 'center'; X.textBaseline = 'middle'; X.lineJoin = 'round';
+  X.font = `900 66px ${FONT}`; X.lineWidth = 10; X.strokeStyle = INK; X.strokeText('💬 COMMENT "HOUSE" 🏠', 0, -14, 960); X.fillStyle = '#ffffff'; X.fillText('💬 COMMENT "HOUSE" 🏠', 0, -14, 960);
+  X.font = `800 30px ${FONT}`; X.fillStyle = '#fff3c4'; X.fillText('to get your own house with your name on it!', 0, 38, 940);
   X.restore(); X.textBaseline = 'alphabetic';
+  // small weather card on the left side
+  X.save(); const wx = 24, wy = 740, rows = [['🌧️', 'rain'], ['❄️', 'snow'], ['⛈️', 'storm'], ['🌬️', 'wind'], ['🌙', 'night'], ['☀️', 'day']];
+  X.fillStyle = 'rgba(14,16,26,0.82)'; rr(X, wx, wy, 210, 52 + rows.length * 34, 20); X.fill(); X.strokeStyle = 'rgba(255,255,255,0.15)'; X.lineWidth = 2; X.stroke();
+  X.textAlign = 'left'; X.font = `800 20px ${FONT}`; X.fillStyle = '#bfe8ff'; X.fillText('Type to change', wx + 16, wy + 30);
+  X.font = `700 22px ${FONT}`; rows.forEach(([ic, w], i) => { X.fillStyle = weather.type === w || (w === 'night' && S.night) || (w === 'day' && !S.night) ? YEL : '#ffffff'; X.fillText(`${ic}  ${w}`, wx + 18, wy + 66 + i * 34); });
+  X.restore();
   // every 30 seconds, a giant reminder pops up over the city for 4 seconds
   const cyc = T % 30, a = cyc < 4 && !nuke ? clamp(Math.min(cyc / 0.35, (4 - cyc) / 0.35)) : 0;
   if (a > 0) {
     const bounce = 1 + 0.08 * Math.sin(cyc * 9) * (1 - cyc / 4);
-    X.save(); X.globalAlpha = a; X.translate(540, 1120); X.scale(bounce, bounce); X.textAlign = 'center'; X.lineJoin = 'round';
+    X.save(); X.globalAlpha = a; X.translate(540, 1230); X.scale(bounce, bounce); X.textAlign = 'center'; X.lineJoin = 'round';
     X.fillStyle = 'rgba(14,16,26,0.82)'; rr(X, -470, -150, 940, 290, 50); X.fill(); X.strokeStyle = YEL; X.lineWidth = 8; X.stroke();
     X.font = `900 54px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText('Want your own house?', 0, -66);
     X.font = `900 110px ${FONT}`; X.lineWidth = 14; X.strokeStyle = INK; X.strokeText('COMMENT', 0, 40); X.fillStyle = YEL; X.fillText('COMMENT', 0, 40);
@@ -672,9 +679,9 @@ function hud() {
   houseBanner();
   if (!(nuke && T - nuke.t < 3)) {
     toasts.forEach((t, i) => { const a = T - t.t; if (a > 6) return; X.save(); X.globalAlpha = clamp((6 - a) / 0.5) * clamp(a / 0.2); X.font = `800 24px ${FONT}`; X.textAlign = 'left'; const w = Math.min(640, X.measureText(t.text).width + 34);
-      X.fillStyle = 'rgba(14,16,26,0.86)'; rr(X, 24, 522 + i * 50, w, 42, 21); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 41, 551 + i * 50, 606); X.restore(); });
+      X.fillStyle = 'rgba(14,16,26,0.86)'; rr(X, 24, 576 + i * 50, w, 42, 21); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 41, 605 + i * 50, 606); X.restore(); });
     // the menu card (right side)
-    const x = 702, y = 522, w = 352, rh = 48, h = MENU.length * rh + 16;
+    const x = 702, y = 576, w = 352, rh = 48, h = MENU.length * rh + 16;
     X.save(); X.fillStyle = 'rgba(22,18,30,0.92)'; rr(X, x, y, w, h, 26); X.fill();
     MENU.forEach((g2, i) => { const cy = y + 8 + i * rh + rh / 2, fl = clamp(1 - (T - (g2.flash || -99)) / 1.2);
       if (fl > 0) { X.fillStyle = `rgba(255,216,74,${0.35 * fl})`; rr(X, x + 8, cy - rh / 2 + 3, w - 16, rh - 6, 16); X.fill(); }
