@@ -65,13 +65,13 @@ const GIFT_MENU = [
 ];
 const SHOW_GIFTS = Q.get('giftmenu') !== '0';
 function giftFor(name, each) { const n = String(name || '').toLowerCase().trim().replace(/\bdonut\b/, 'doughnut').replace(/s$/, ''); return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => each >= g.coins) || GIFT_MENU[0]; }
-/* ---------------- sound (all made in code, no music files) ---------------- */
+/* ---------------- sound effects (all made in code) ---------------- */
 let AC = null, master = null, drone = null, heartT = 0;
 function ac() { if (!SOUND) return null; try { if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); master = AC.createGain(); master.gain.value = 0.7; master.connect(AC.destination); } return AC; } catch (e) { return null; } }
 function tone(f, d = 0.2, type = 'sine', g = 0.05, slide = 0, delay = 0) { const a = ac(); if (!a) return; const t0 = a.currentTime + delay, o = a.createOscillator(), v = a.createGain(); o.type = type; o.frequency.setValueAtTime(f, t0); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + slide), t0 + d); v.gain.setValueAtTime(g, t0); v.gain.exponentialRampToValueAtTime(0.0001, t0 + d); o.connect(v); v.connect(master); o.start(t0); o.stop(t0 + d + 0.05); }
 function noise(d = 0.4, g = 0.15, f0 = 1200, f1 = 200, type = 'bandpass', delay = 0) { const a = ac(); if (!a) return; const n = Math.floor(a.sampleRate * d), buf = a.createBuffer(1, n, a.sampleRate), ch = buf.getChannelData(0); for (let i = 0; i < n; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / n);
   const s = a.createBufferSource(), fl = a.createBiquadFilter(), v = a.createGain(), t0 = a.currentTime + delay; s.buffer = buf; fl.type = type; fl.frequency.setValueAtTime(f0, t0); fl.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t0 + d); v.gain.value = g; s.connect(fl); fl.connect(v); v.connect(master); s.start(t0); }
-function startDrone() { const a = ac(); if (!a || drone) return; try { const o1 = a.createOscillator(), o2 = a.createOscillator(), v = a.createGain(); o1.frequency.value = 55; o2.frequency.value = 58.3; o1.type = o2.type = 'sawtooth'; const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 180; v.gain.value = 0.035; o1.connect(lp); o2.connect(lp); lp.connect(v); v.connect(master); o1.start(); o2.start(); drone = v; } catch (e) {} }
+function startDrone() { Music.start(); Music.resume(); }
 const SFX = {
   step: () => noise(0.08, 0.05, 400, 120, 'lowpass'),
   creak: () => { tone(180, 0.9, 'sawtooth', 0.03, -90); tone(240, 0.7, 'square', 0.015, -120, 0.15); },
@@ -86,6 +86,69 @@ const SFX = {
   blip: () => tone(880, 0.05, 'sine', 0.02)
 };
 addEventListener('pointerdown', () => { const a = ac(); try { a && a.resume(); } catch (e) {} startDrone(); if (VOICE_ON && needClick) { needClick = false; speechSynthesis.cancel(); speakUntil = 0; } });
+
+/* ---------------- background music (composed in code, original, no music files) ---------------- */
+// ?music=0 turns it off, ?music=0.25 sets the level. Host: !music toggles it.
+const MUSIC_VOL = clamp(Q.has('music') ? Number(Q.get('music')) || 0 : 0.15, 0, 1);
+const Music = (() => {
+  let a = null, bus = null, wet = null, nbuf = null, timer = null, next = 0, step = 0, on = MUSIC_VOL > 0;
+  const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  function ctx() { try { if (!a) { a = window.__musicCtx || new (window.AudioContext || window.webkitAudioContext)(); window.__musicCtx = a; } return a; } catch (e) { return null; } }
+  function setup() {
+    bus = a.createGain(); bus.gain.value = 0;
+    const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2500; lp.Q.value = 0.3;
+    bus.connect(lp); lp.connect(a.destination);
+    const n = Math.floor(a.sampleRate * 4), ir = a.createBuffer(2, n, a.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.6); }
+    const cv = a.createConvolver(); cv.buffer = ir; wet = a.createGain(); wet.gain.value = 1; wet.connect(cv); cv.connect(bus);
+    const len = a.sampleRate; nbuf = a.createBuffer(1, len, a.sampleRate); const nd = nbuf.getChannelData(0); for (let i = 0; i < len; i++) nd[i] = Math.random() * 2 - 1;
+  }
+  // one soft note: oscillators -> envelope -> (dry + reverb)
+  function note(t, m, dur, g, o = {}) {
+    const f = mtof(m), v = a.createGain(), atk = o.atk ?? 0.01, types = o.types || ['sine'];
+    v.gain.setValueAtTime(0.0001, t); v.gain.linearRampToValueAtTime(g, t + atk);
+    if (o.rel) { v.gain.setValueAtTime(g, t + atk + dur - o.rel); v.gain.linearRampToValueAtTime(0.0001, t + atk + dur); } else v.gain.exponentialRampToValueAtTime(0.0001, t + atk + dur);
+    let out = v; if (o.lp) { const fl = a.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = o.lp; v.connect(fl); out = fl; }
+    out.connect(bus); if (o.wet) { const s = a.createGain(); s.gain.value = o.wet; out.connect(s); s.connect(wet); }
+    types.forEach((ty, i) => { const osc = a.createOscillator(); osc.type = ty; osc.frequency.setValueAtTime(f * (o.mul?.[i] || 1), t); osc.detune.value = (o.det || 0) * (i % 2 ? -1 : 1); if (o.slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, f * o.slide), t + dur);
+      const og = a.createGain(); og.gain.value = o.mix?.[i] ?? 1; osc.connect(og); og.connect(v); osc.start(t); osc.stop(t + atk + dur + 0.05); });
+  }
+  function hit(t, dur, g, type, f, o = {}) { // filtered noise (hats, snare, wind)
+    const s = a.createBufferSource(), fl = a.createBiquadFilter(), v = a.createGain(); s.buffer = nbuf; fl.type = type; fl.frequency.value = f; fl.Q.value = o.q || 0.7;
+    v.gain.setValueAtTime(0.0001, t); v.gain.linearRampToValueAtTime(g, t + (o.atk || 0.003)); v.gain.exponentialRampToValueAtTime(0.0001, t + (o.atk || 0.003) + dur);
+    s.connect(fl); fl.connect(v); v.connect(bus); if (o.wet) { const w = a.createGain(); w.gain.value = o.wet; v.connect(w); w.connect(wet); }
+    s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.1);
+  }
+  function kick(t, g) { const o = a.createOscillator(), v = a.createGain(); o.frequency.setValueAtTime(115, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.16); v.gain.setValueAtTime(g, t); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.32); o.connect(v); v.connect(bus); o.start(t); o.stop(t + 0.35); }
+  const api = { note, hit, kick, get ctx() { return a; } };
+  function tick() {
+    if (!a) return; if (a.state === 'suspended') { try { a.resume(); } catch (e) {} }
+    const now = a.currentTime; if (next < now) next = now + 0.05;
+    const duck = (typeof speechSynthesis !== 'undefined' && speechSynthesis.speaking) ? 0.6 : 1;
+    bus.gain.setTargetAtTime(on ? MUSIC_VOL * duck * ((scare ? 0.35 : 1) * (blackout ? 0.6 : 1)) : 0, now, 0.5);
+    while (next < now + 1.6) { const d = hauntStep(api, next, step); next += d; step++; }
+  }
+  return {
+    start() { if (!SOUND || timer || !ctx()) return; setup(); timer = setInterval(tick, 200); tick(); },
+    resume() { try { a && a.resume(); } catch (e) {} },
+    async render(sec) { a = new OfflineAudioContext(2, 44100 * sec, 44100); setup(); bus.gain.value = MUSIC_VOL * ((scare ? 0.35 : 1) * (blackout ? 0.6 : 1)); next = 0.05; step = 0; while (next < sec) { const d = hauntStep(api, next, step); next += d; step++; } return a.startRendering(); },
+    toggle() { on = !on; return on; },
+    get on() { return on; }
+  };
+})();
+// "Hallway" — quiet dread: low beating drone, dissonant pads, a far-away music box, distant thuds
+const HM = [69, 72, 75, 76, 77, 80, 81, 84];
+let hmIdx = 3;
+function hauntStep(M, t, s) {
+  const sd = 0.5, box = { types: ['sine', 'sine'], mul: [1, 3.01], mix: [1, 0.07], atk: 0.005, wet: 0.9, lp: 2800, det: 7 };
+  if (s % 32 === 0) M.note(t, 33, 18, 0.13, { types: ['sine', 'sine', 'triangle'], mul: [1, 1.007, 2], mix: [1, 1, 0.12], atk: 4, rel: 4, lp: 260, wet: 0.35 });
+  if (s % 24 === 12 && Math.random() < 0.8) { const b = pick([44, 45, 46]); [b, b + 3, b + 6].forEach(m => M.note(t, m, 7, 0.018, { types: ['triangle', 'sine'], det: 9, atk: 3, rel: 3, lp: 650, wet: 0.8 })); }
+  if (s % 64 === 40) [84, 81, 80, 76].forEach((m, i) => M.note(t + i * 0.6, m, 2.4, 0.024, box));
+  else if (s % 2 === 0 && Math.random() < 0.2) { hmIdx = clamp(hmIdx + pick([-2, -1, 1, 2]), 0, HM.length - 1); M.note(t, HM[hmIdx], 2.6, 0.02, box); }
+  if (s % 40 === 20 && Math.random() < 0.6) { M.kick(t, 0.1); M.kick(t + 0.32, 0.07); }
+  if (s % 48 === 30) M.hit(t, 5, 0.012, 'bandpass', 500, { atk: 2.5, q: 2, wet: 0.6 });   // cold draft
+  return sd;
+}
 
 /* ---------------- voice ---------------- */
 const VOICE_ON = Q.get('voice') !== '0' && 'speechSynthesis' in window, VOICE_PICK = (Q.get('voicename') || '').toLowerCase(), RATE = Number(Q.get('rate') || 0.9), VOL = clamp(Number(Q.get('vol') || 0.45));
@@ -176,6 +239,7 @@ function hostCommand(t) { const c = t.toLowerCase().replace(/^!\s*/, '').split(/
   else if (['bloodmoon', 'slime', 'fog', 'rush'].includes(c)) startEvent(c);
   else if (c === 'path') { if (vote) vote.end = T; else nextVoteAt = T; }
   else if (c === 'light') light = 100;
+  else if (c === 'music') toast(Music.toggle() ? '🎵 Music on' : '🔇 Music off');
 }
 
 /* ---------------- paths: comment L or R ---------------- */
@@ -498,6 +562,7 @@ function frame(now) {
   eventTint(); grain(); drawScare(); knockText(); eventBanner(); hud();
 }
 requestAnimationFrame(frame);
+Music.start();
 </script>
 </body>
 </html>

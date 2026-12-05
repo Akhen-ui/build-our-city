@@ -62,7 +62,8 @@ const MAXF = 8;   // max floors a house can grow to
 const SAVE_KEY = 'nyk-build-our-city-v1';
 let S = { town: 1, plots: {}, owners: {}, followers: {}, likePts: 0, likeBuilt: 0, weather: 'sun', night: true, totalLikes: 0 };
 try { if (Q.get('reset') === '1') localStorage.removeItem(SAVE_KEY); const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (s && s.plots) S = Object.assign(S, s); } catch (e) {}
-for (const k in S.plots) S.plots[k].t = -99;
+if (S.regen) { for (const [i, b] of S.regen.plots) S.plots[i] = b; S.owners = Object.assign({}, S.regen.owners); S.regen = null; }
+for (const k in S.plots) { S.plots[k].t = -99; S.plots[k].hidden = false; }
 let dirty = false, lastSave = 0;
 function save(now) { if (!dirty && !now) return; dirty = false; try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
 const used = () => Object.keys(S.plots).length;
@@ -107,6 +108,78 @@ function boom() {
     src.connect(f); f.connect(g); g.connect(AC.destination); src.start(); } catch (e) {}
 }
 
+/* ---------------- background music (composed in code, original, no music files) ---------------- */
+// ?music=0 turns it off, ?music=0.25 sets the level. Host: !music toggles it.
+const MUSIC_VOL = clamp(Q.has('music') ? Number(Q.get('music')) || 0 : 0.42, 0, 1);
+const Music = (() => {
+  let a = null, bus = null, wet = null, nbuf = null, timer = null, next = 0, step = 0, on = MUSIC_VOL > 0;
+  const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  function ctx() { try { if (!a) { a = window.__musicCtx || new (window.AudioContext || window.webkitAudioContext)(); window.__musicCtx = a; } return a; } catch (e) { return null; } }
+  function setup() {
+    bus = a.createGain(); bus.gain.value = 0;
+    const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3500; lp.Q.value = 0.3;
+    bus.connect(lp); lp.connect(a.destination);
+    const n = Math.floor(a.sampleRate * 2.2), ir = a.createBuffer(2, n, a.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.6); }
+    const cv = a.createConvolver(); cv.buffer = ir; wet = a.createGain(); wet.gain.value = 1; wet.connect(cv); cv.connect(bus);
+    const len = a.sampleRate; nbuf = a.createBuffer(1, len, a.sampleRate); const nd = nbuf.getChannelData(0); for (let i = 0; i < len; i++) nd[i] = Math.random() * 2 - 1;
+  }
+  // one soft note: oscillators -> envelope -> (dry + reverb)
+  function note(t, m, dur, g, o = {}) {
+    const f = mtof(m), v = a.createGain(), atk = o.atk ?? 0.01, types = o.types || ['sine'];
+    v.gain.setValueAtTime(0.0001, t); v.gain.linearRampToValueAtTime(g, t + atk);
+    if (o.rel) { v.gain.setValueAtTime(g, t + atk + dur - o.rel); v.gain.linearRampToValueAtTime(0.0001, t + atk + dur); } else v.gain.exponentialRampToValueAtTime(0.0001, t + atk + dur);
+    let out = v; if (o.lp) { const fl = a.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = o.lp; v.connect(fl); out = fl; }
+    out.connect(bus); if (o.wet) { const s = a.createGain(); s.gain.value = o.wet; out.connect(s); s.connect(wet); }
+    types.forEach((ty, i) => { const osc = a.createOscillator(); osc.type = ty; osc.frequency.setValueAtTime(f * (o.mul?.[i] || 1), t); osc.detune.value = (o.det || 0) * (i % 2 ? -1 : 1); if (o.slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, f * o.slide), t + dur);
+      const og = a.createGain(); og.gain.value = o.mix?.[i] ?? 1; osc.connect(og); og.connect(v); osc.start(t); osc.stop(t + atk + dur + 0.05); });
+  }
+  function hit(t, dur, g, type, f, o = {}) { // filtered noise (hats, snare, wind)
+    const s = a.createBufferSource(), fl = a.createBiquadFilter(), v = a.createGain(); s.buffer = nbuf; fl.type = type; fl.frequency.value = f; fl.Q.value = o.q || 0.7;
+    v.gain.setValueAtTime(0.0001, t); v.gain.linearRampToValueAtTime(g, t + (o.atk || 0.003)); v.gain.exponentialRampToValueAtTime(0.0001, t + (o.atk || 0.003) + dur);
+    s.connect(fl); fl.connect(v); v.connect(bus); if (o.wet) { const w = a.createGain(); w.gain.value = o.wet; v.connect(w); w.connect(wet); }
+    s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.1);
+  }
+  function kick(t, g) { const o = a.createOscillator(), v = a.createGain(); o.frequency.setValueAtTime(115, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.16); v.gain.setValueAtTime(g, t); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.32); o.connect(v); v.connect(bus); o.start(t); o.stop(t + 0.35); }
+  const api = { note, hit, kick, get ctx() { return a; } };
+  function tick() {
+    if (!a) return; if (a.state === 'suspended') { try { a.resume(); } catch (e) {} }
+    const now = a.currentTime; if (next < now) next = now + 0.05;
+    const duck = (typeof speechSynthesis !== 'undefined' && speechSynthesis.speaking) ? 0.6 : 1;
+    bus.gain.setTargetAtTime(on ? MUSIC_VOL * duck * (1) : 0, now, 0.5);
+    while (next < now + 1.6) { const d = lofiStep(api, next, step); next += d; step++; }
+  }
+  return {
+    start() { if (!SOUND || timer || !ctx()) return; setup(); timer = setInterval(tick, 200); tick(); },
+    resume() { try { a && a.resume(); } catch (e) {} },
+    async render(sec) { a = new OfflineAudioContext(2, 44100 * sec, 44100); setup(); bus.gain.value = MUSIC_VOL * (1); next = 0.05; step = 0; while (next < sec) { const d = lofiStep(api, next, step); next += d; step++; } return a.startRendering(); },
+    toggle() { on = !on; return on; },
+    get on() { return on; }
+  };
+})();
+// "City Lights" — calm lofi loop: jazzy keys, soft bass, lazy swung drums, sparse melody (72 BPM)
+const LOFI = { chords: [[50, [53, 57, 60, 64]], [43, [53, 57, 59, 64]], [48, [52, 55, 59, 62]], [45, [55, 59, 60, 64]]], mel: [72, 74, 76, 79, 81, 84] };
+let lofiMel = 2;
+function lofiStep(M, t, s) {
+  const sd = 60 / 72 / 4, pos = s % 16, bar = Math.floor(s / 16), [root, ch] = LOFI.chords[bar % 4], tt = t + (pos % 4 === 2 ? sd * 0.3 : 0);
+  const keys = { types: ['sine', 'triangle'], mix: [1, 0.22], det: 5, lp: 1300, wet: 0.35, atk: 0.018 };
+  if (pos === 0) ch.forEach((m, i) => M.note(tt + i * 0.02, m, 2.8, 0.042, keys));
+  if (pos === 10 && bar % 2) ch.slice(1).forEach((m, i) => M.note(tt + i * 0.016, m, 1.3, 0.026, keys));
+  if (pos === 0) M.note(tt, root, 1.6, 0.17, { types: ['sine', 'triangle'], mix: [1, 0.18], lp: 420, atk: 0.02 });
+  if (pos === 11 && bar % 4 === 3) M.note(tt, root + 7, 0.5, 0.11, { types: ['sine', 'triangle'], mix: [1, 0.18], lp: 420, atk: 0.02 });
+  const drums = bar >= 2 && bar % 16 < 14;            // drums come in after 2 bars, short break every 16 bars
+  if (drums) {
+    if (pos === 0 || pos === 10 || (pos === 7 && bar % 2)) M.kick(tt, 0.3);
+    if (pos === 4 || pos === 12) M.hit(tt, 0.15, 0.06, 'bandpass', 1600, { wet: 0.35 });
+    if (pos % 2 === 0) M.hit(tt, pos % 4 === 0 ? 0.035 : 0.025, 0.014 + Math.random() * 0.008, 'highpass', 7500);
+  }
+  if (bar % 4 >= 2 && [0, 3, 6, 8, 11, 14].includes(pos) && Math.random() < 0.42) {
+    lofiMel = clamp(lofiMel + Math.round(rnd(-2, 2)), 0, LOFI.mel.length - 1);
+    M.note(tt, LOFI.mel[lofiMel], 1.5, 0.036, { types: ['sine', 'sine'], mul: [1, 2], mix: [1, 0.1], lp: 2400, wet: 0.55, atk: 0.008 });
+  }
+  return sd;
+}
+
 /* ---------------- voice (browser text-to-speech) ---------------- */
 const VOICE_ON = Q.get('voice') !== '0' && 'speechSynthesis' in window, VOICE_PICK = (Q.get('voicename') || '').toLowerCase(), RATE = Number(Q.get('rate') || 0.95), VOL = clamp(Number(Q.get('vol') || 0.45), 0, 1);   // voice loudness 0-1 (?vol=0.3 quieter)
 let voice = null, speakUntil = 0, lastGreet = -99, needClick = false;
@@ -142,7 +215,7 @@ function voiceTick() {
   if (vq.greet.length && T - lastGreet > 12) { const n = vq.greet.splice(0); lastGreet = T; return speak(`Welcome to the city, ${names(n)}! Comment house to get your own house.`); }
 }
 setInterval(voiceTick, 250);
-addEventListener('pointerdown', () => { try { AC && AC.resume(); } catch (e) {} if (VOICE_ON && needClick) { needClick = false; speechSynthesis.cancel(); speakUntil = 0; } });
+addEventListener('pointerdown', () => { try { AC && AC.resume(); } catch (e) {} Music.start(); Music.resume(); if (VOICE_ON && needClick) { needClick = false; speechSynthesis.cancel(); speakUntil = 0; } });
 
 /* ---------------- state of the show ---------------- */
 let weather = { type: S.weather, k: 0.55 }, nightK = S.night ? 1 : 0;
@@ -162,6 +235,7 @@ function updateCam(dt) {
   if (!focus && focusQ.length) { focus = focusQ.shift(); focus.until = T + (focusQ.length > 2 ? 2.2 : focus.dur); focus.start = T; }
   if (nuke) Object.assign(camT, { x: 0, y: MID * TH - 60, z: FIT_Z * 0.95 });
   else if (focus) { const [x, y] = plotCenter(focus.i), b = S.plots[focus.i]; Object.assign(camT, { x, y: y - (b ? bh(b) * 0.45 : 30), z: 1.0 }); }
+  else if (evCam()) Object.assign(camT, evCam());
   else if (T > tourT) {
     tourT = T + rnd(6, 9); const ks = Object.keys(S.plots);
     if (!ks.length || Math.random() < 0.25) Object.assign(camT, { x: 0, y: MID * TH - 40, z: FIT_Z });
@@ -205,7 +279,7 @@ function buildGround() {
 function bh(b) { return ({ house: 30 + (b.floors - 1) * 24 + (b.floors <= 2 ? 30 : 16), shop: 64, park: 70, fountain: 60, office: 200, watch: 175, tower: 255, donut: 250, heart: 360 })[b.type] || 60; }
 const SPR = new Map();
 function spriteFor(i, b) {
-  const key = [b.type, b.floors, b.col, b.star ? 1 : 0, S.night ? 1 : 0].join('|'), hit = SPR.get(i);
+  const key = [b.type, b.floors, b.col, b.star ? 1 : 0, S.night ? 1 : 0, b.char ? 1 : 0, b.gold ? 1 : 0].join('|'), hit = SPR.get(i);
   if (hit && hit.key === key) return hit;
   const h = bh(b), cw = TW + 24, chh = h + TH + 70, c = document.createElement('canvas'); c.width = cw; c.height = chh;
   const g = c.getContext('2d'), cx = cw / 2, cy = chh - TH - 12, night = S.night;
@@ -238,12 +312,12 @@ function spriteFor(i, b) {
     const q = box(m, 0, z, base, f, 2, night ? .7 : .5);
     g.save(); g.transform(q.Cc[0] - q.D[0], q.Cc[1] - q.D[1], 0, -1, q.D[0], q.D[1]); g.fillStyle = '#4a2e22'; g.fillRect(.42, 0, .16, 18); g.restore();     // door
     if (f <= 2) {   // hip roof
-      const roof = shade(base, .5), ap = up(li(.5, .5), z + 30);
+      const roof = b.gold ? '#ffc83a' : shade(base, .5), ap = up(li(.5, .5), z + 30);
       poly([up(q.D, z), up(q.A, z), ap], shade(roof, night ? .8 : 1)); poly([up(q.A, z), up(q.B, z), ap], shade(roof, night ? .8 : 1));
       poly([up(q.B, z), up(q.Cc, z), ap], shade(roof, night ? .55 : .75)); poly([up(q.Cc, z), up(q.D, z), ap], shade(roof, night ? .7 : .9));
       if (b.star) star(ap[0], ap[1] - 14, 13, GOLD);
     } else {        // apartment roof: rim + rooftop box
-      box(m + .02, z, z + 6, shade(base, .8)); const r2 = box(.38, z + 6, z + 16, '#7a8090');
+      box(m + .02, z, z + 6, b.gold ? '#ffc83a' : shade(base, .8)); const r2 = box(.38, z + 6, z + 16, b.gold ? '#ffd84a' : '#7a8090');
       if (b.star) star(li(.5, .5)[0], li(.5, .5)[1] - z - 34, 14, GOLD);
     }
     if (b.star) { g.save(); g.globalCompositeOperation = 'lighter'; const [x, y] = li(.5, .5); const rg = g.createRadialGradient(x, y - z, 4, x, y - z, 60); rg.addColorStop(0, 'rgba(255,200,58,0.35)'); rg.addColorStop(1, 'rgba(255,200,58,0)'); g.fillStyle = rg; g.fillRect(x - 60, y - z - 60, 120, 120); g.restore(); }
@@ -286,6 +360,11 @@ function spriteFor(i, b) {
     box(.3, 300, 318, '#ffd84a'); const [x, y] = up(li(.5, .5), 350);
     g.save(); g.translate(x, y); g.fillStyle = '#ff4d7a'; g.strokeStyle = INK; g.lineWidth = 3; heartPath(g, 0, 0, 30); g.fill(); g.stroke(); g.fillStyle = 'rgba(255,255,255,0.7)'; g.beginPath(); g.ellipse(-11, -10, 6, 4, -0.6, 0, 7); g.fill(); g.restore();
   }
+  if (b.char) {   // burnt top: the highest floor turns char black (the building stays)
+    const top = b.type === 'house' ? (b.floors > 1 ? 30 + (b.floors - 2) * 24 : 0) : h * 0.65, yCut = cy + TH / 2 - top;
+    g.save(); g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(26,20,20,0.9)'; g.fillRect(0, 0, cw, yCut);
+    g.fillStyle = 'rgba(255,120,40,0.85)'; for (let k = 0; k < 6; k++) g.fillRect(cx - 30 + rand() * 60, yCut - 6 - rand() * Math.min(60, yCut), 3, 3); g.restore();
+  }
   const out = { key, c, ax: cx, ay: cy, h }; SPR.set(i, out); return out;
 }
 function heartPath(g, x, y, s) { g.beginPath(); g.moveTo(x, y + s * 0.9); g.bezierCurveTo(x - s * 1.6, y - s * 0.2, x - s * 0.6, y - s * 1.3, x, y - s * 0.4); g.bezierCurveTo(x + s * 0.6, y - s * 1.3, x + s * 1.6, y - s * 0.2, x, y + s * 0.9); g.closePath(); }
@@ -294,14 +373,16 @@ function heartPath(g, x, y, s) { g.beginPath(); g.moveTo(x, y + s * 0.9); g.bezi
 function freePlot() { const free = ORDER.filter(i => !S.plots[i]); if (!free.length) return -1; return free[Math.floor(Math.random() * Math.min(free.length, 6))]; }   // the city grows from downtown outward
 function build(type, opts = {}) {
   if (resetAt || nuke) return -1;
-  const i = freePlot(); if (i < 0) { complete(); return -1; }
+  let i = freePlot();
+  if (i < 0 && opts.owner) { const spare = Object.keys(S.plots).filter(k => !S.plots[k].owner && !(cev && cev.plot == k)); if (spare.length) { i = +pick(spare); SPR.delete(i); } }   // a viewer's house replaces a likes building
+  if (i < 0) { if (!Object.values(S.plots).some(b => !b.owner)) complete(); return -1; }
   S.plots[i] = Object.assign({ type, t: T, col: hash(type + i + T) % HOUSE_COLS.length, floors: 1 }, opts); dirty = true; pops.push({ i, t: T });
-  if (freePlot() < 0) complete();
   return i;
 }
-function complete() {
-  if (resetAt) return; resetAt = T + 20; fireT = T; dirty = true;
-  toast(`🎆 City #${S.town} is full! Fireworks!`, YEL); toast('🏗️ A brand new city starts in 20 seconds…', '#c8f0ff'); say('The city is full! Fireworks for everyone! A brand new city is coming.');
+let fullT = -999;
+function complete() {   // every plot belongs to a viewer: celebrate (nobody's house is removed)
+  if (T - fullT < 120) return; fullT = T; fireT = T;
+  toast(`🎆 City #${S.town} is full of houses! Fireworks!`, YEL); say('The whole city is full of houses! Fireworks for everyone!');
 }
 function wipeCity() { S.plots = {}; S.owners = {}; S.likePts = 0; S.likeBuilt = 0; S.town++; SPR.clear(); dirty = true; save(true); }
 function addPoints(n) {
@@ -318,14 +399,14 @@ function addPoints(n) {
 function houseOf(p) { const i = S.owners[p.id]; return i != null && S.plots[i] && S.plots[i].owner === p.id ? i : -1; }
 function claimHouse(p, quiet) {
   const have = houseOf(p); if (have >= 0) return have;
-  const i = build('house', { owner: p.id, nick: p.name, star: !!S.followers[p.id] }); if (i < 0) return -1;
+  const i = build('house', Object.assign({ owner: p.id, nick: p.name, star: !!S.followers[p.id] }, cev && cev.type === 'lucky' ? { gold: true } : {})); if (i < 0) return -1;
   S.owners[p.id] = i; focusOn(i, `🏠 ${p.name}'s new house!`); toast(`🏠 @${p.name} got a house!`, '#ffe9a8'); chord([659, 784, 988]);
   if (!quiet && VOICE_ON) vq.house.push(sayName(p)); return i;
 }
 function growHouse(p, n) {
   let i = houseOf(p);
   if (i < 0) { i = claimHouse(p, true); if (i < 0) return null; S.plots[i].floors = Math.min(MAXF, n); return { made: true, i }; }
-  const b = S.plots[i]; b.floors = Math.min(MAXF, b.floors + n); b.t = T; pops.push({ i, t: T }); dirty = true;
+  const b = S.plots[i]; b.floors = Math.min(MAXF, b.floors + n); b.char = false; b.t = T; pops.push({ i, t: T }); dirty = true;
   focusOn(i, `⬆️ ${p.name}'s house: ${b.floors} floor${b.floors > 1 ? 's' : ''}`); return { made: false, i };
 }
 
@@ -367,19 +448,25 @@ const carPos = (c) => { const lane = c.dir > 0 ? .68 : .32; return c.ax === 'x' 
 const WEATHER = { sun: { icon: '☀️', label: 'Clear' }, rain: { icon: '🌧️', label: 'Rain' }, snow: { icon: '❄️', label: 'Snow' }, storm: { icon: '⛈️', label: 'Storm' }, wind: { icon: '🌬️', label: 'Windy' } };
 const WORDS = [[/\b(rain|rainy)\b/i, 'rain'], [/\b(snow|snowy)\b/i, 'snow'], [/\b(sun|sunny|sunshine|clear)\b/i, 'sun'], [/\b(storm|thunder|lightning)\b/i, 'storm'], [/\b(wind|windy)\b/i, 'wind'], [/\bnight\b/i, 'night'], [/\bday\b/i, 'day']];
 function setWeather(type, by) {
-  if (type === 'night' || type === 'day') { const n = type === 'night'; if (S.night !== n) { S.night = n; SPR.clear(); ground = null; dirty = true; toast(`${n ? '🌙 Night' : '☀️ Day'} time${by ? ' — by @' + by : ''}`); } return; }
-  if (weather.type !== type) { weather.type = type; weather.k = Math.max(weather.k, 0.45); S.weather = type; dirty = true; toast(`${WEATHER[type].icon} ${WEATHER[type].label}${by ? ' — by @' + by : ''}`, '#bfe8ff'); beep(880, 0.08); }
-  else weather.k = clamp(weather.k + 0.08);
+  if (type === 'night' || type === 'day') { const n = type === 'night'; if (S.night !== n) { S.night = n; SPR.clear(); ground = null; dirty = true; toast(`${n ? '🌙 Night' : '☀️ Day'} time${by ? ' — by @' + by : ''}`); return true; } return false; }
+  if (weather.type !== type) { weather.type = type; weather.k = Math.max(weather.k, 0.45); S.weather = type; dirty = true; toast(`${WEATHER[type].icon} ${WEATHER[type].label}${by ? ' — by @' + by : ''}`, '#bfe8ff'); beep(880, 0.08); return true; }
+  weather.k = clamp(weather.k + 0.08); return false;
 }
 const HOSTS = String(Q.get('host') || 'nowyouknowanimated,khen_mo').toLowerCase().split(',').map(x => x.trim().replace(/^@/, ''));   // only these accounts can use ! commands
 function hostCommand(t) {
   const c = t.toLowerCase().replace(/^!\s*/, '').trim().split(/\s+/)[0];
-  if (c === 'reset') { resetAt = 0; nuke = null; wipeCity(); toast(`🏗️ New city! Welcome to City #${S.town}`, YEL); say('Brand new city! Comment house to move in.'); chord([523, 659, 784, 1047]); }
+  if (c === 'reset') { abortEvent(); resetAt = 0; nuke = null; S.regen = null; wipeCity(); toast(`🏗️ New city! Welcome to City #${S.town}`, YEL); say('Brand new city! Comment house to move in.'); chord([523, 659, 784, 1047]); }
   else if (c === 'nuke') { if (!nuke) startNuke(null, ''); }
   else if (c === 'day') { setWeather('day', null); setWeather('sun', null); }   // !day = daytime + clear sky
   else if (c === 'clear') setWeather('sun', null);
   else if (['night', 'rain', 'snow', 'storm', 'sun', 'wind'].includes(c)) setWeather(c, null);
   else if (c === 'full') complete();
+  else if (c === 'music') toast(Music.toggle() ? '🎵 Music on' : '🔇 Music off');
+  else if (['festival', 'aurora', 'lucky', 'fire', 'dragon', 'ufo', 'tornado'].includes(c)) startEvent(c);
+  else if (c === 'balloons' || c === 'balloon' || c === 'parade') startEvent('balloons');
+  else if (c === 'quake' || c === 'earthquake') startEvent('quake');
+  else if (c === 'event') startEvent(pick(GOOD.filter(x => x !== lastGood)));
+  else if (c === 'stop') abortEvent();
 }
 function onComment(u, text) {
   text = String(text || '');
@@ -391,10 +478,19 @@ function onComment(u, text) {
     if (have >= 0) { if (T - p.lastShow > 15) { p.lastShow = T; focusOn(have, `🏠 ${p.name}'s house`, 3); p.bubble = 'that’s my house!'; } }
     else if (claimHouse(p) < 0 && !resetAt) toast('🏙️ The city is full!');
   }
-  for (const [re, w] of WORDS) if (re.test(text)) { setWeather(w, p.name); break; }
+  if (!recentNames.includes(p.name)) { recentNames.push(p.name); if (recentNames.length > 20) recentNames.shift(); }
+  if (cev && cev.type === 'fire' && /\b(water|h2o)\b|💧/i.test(text) && T - (cev.lastW.get(p.id) || -9) > 1.5) { cev.lastW.set(p.id, T); cev.water++; cev.helpers.push(p.name); spray(p); p.bubble = '💧💧💧'; }
+  if (cev && cev.type === 'aurora') { const hi = houseOf(p); if (hi >= 0 && !S.plots[hi].sparkle) { S.plots[hi].sparkle = true; dirty = true; } }
+  if (cev && cev.type === 'balloons' && !balloonQ.includes(p.name) && !balloons.some(b => b.name === p.name)) balloonQ.push(p.name);
+  for (const [re, w] of WORDS) if (re.test(text)) {   // weather words (quiet 30 s cooldown between changes)
+    const nd = w === 'night' || w === 'day', change = nd ? S.night !== (w === 'night') : weather.type !== w;
+    if (nd && cev && cev.type === 'aurora') break;
+    if (!change) setWeather(w, p.name); else if (T - weatherCD >= 30) { setWeather(w, p.name); weatherCD = T; }
+    break;
+  }
   addPoints(3); beep(990, 0.05, 'sine', 0.03);
 }
-function onLike(u, n) { S.totalLikes += n; addPoints(n); weather.k = clamp(weather.k + 0.003 * n); const p = people.get(u.id); if (p) p.jump = T; for (let i = 0; i < Math.min(n, 5); i++) sparks.push({ x: rnd(420, 660), y: rnd(1500, 1600), vx: rnd(-40, 40), vy: rnd(-200, -90), t: T, c: PINK, heart: true }); }
+function onLike(u, n) { S.totalLikes += n; likeQuake = Math.min(1000, likeQuake + n); addPoints(cev && cev.type === 'festival' ? n * 2 : n); weather.k = clamp(weather.k + 0.003 * n); const p = people.get(u.id); if (p) p.jump = T; for (let i = 0; i < Math.min(n, 5); i++) sparks.push({ x: rnd(420, 660), y: rnd(1500, 1600), vx: rnd(-40, 40), vy: rnd(-200, -90), t: T, c: PINK, heart: true }); }
 function onGift(u, gift, coins, count = 1) {
   const p = person(u), each = Math.max(1, Math.round(coins / count)), G = giftFor(gift, each), name = gift + (count > 1 ? ' x' + count : ''), sn = sayName(p), thing = giftWords(gift, count);
   p.isNew = false; p.jump = T; G.flash = T;
@@ -416,7 +512,7 @@ function onGift(u, gift, coins, count = 1) {
 function onFollow(u) {
   const p = person(u); p.isNew = false; p.heart = T; p.jump = T; S.followers[p.id] = 1; dirty = true; MENU_ALL[0].flash = T;
   let i = houseOf(p);
-  if (i < 0) i = claimHouse(p, true); else { const b = S.plots[i]; b.floors = Math.min(MAXF, b.floors + 1); b.t = T; pops.push({ i, t: T }); }
+  if (i < 0) i = claimHouse(p, true); else { const b = S.plots[i]; b.floors = Math.min(MAXF, b.floors + 1); b.char = false; b.t = T; pops.push({ i, t: T }); }
   if (i >= 0) { S.plots[i].star = true; focusOn(i, `⭐ ${p.name}'s golden house`); }
   toast(`⭐ @${p.name} followed → golden house!`, '#ffe08a'); if (VOICE_ON) vq.follow.push(sayName(p)); beep(1046, 0.12, 'triangle', 0.05);
 }
@@ -425,7 +521,7 @@ function onShare(u) { const p = person(u); if (VOICE_ON) vq.share.push(sayName(p
 /* ---------------- the NUKE ---------------- */
 const debris = [];
 function startNuke(p, label) {
-  nuke = { t: T, by: p ? p.name : 'the host', blasted: false }; focusQ.length = 0; focus = null;
+  abortEvent(); nuke = { t: T, by: p ? p.name : 'the host', blasted: false }; focusQ.length = 0; focus = null;
   toast(`☢️ @${nuke.by} launched a NUKE${label ? ' with ' + label : ''}!`, '#ffb08a');
   say(p ? `Uh oh! ${sayName(p)} just launched a nuke! Everybody run!` : 'Uh oh! A nuke is coming! Everybody run!', true);
   for (const q of people.values()) if (Math.random() < 0.3) { q.bubble = pick(['AAAH!', 'RUN!!', 'not my house 😭', 'nooo', 'MOM!']); q.bubbleT = T + rnd(0, 1.5); }
@@ -433,7 +529,12 @@ function startNuke(p, label) {
 function blast() {
   nuke.blasted = true; shakeT = T; boom(); const [mx, my] = iso(MID, MID);
   for (const k in S.plots) { const i = +k, s = spriteFor(i, S.plots[k]), [wx, wy] = iso(PLOTS[i].gx, PLOTS[i].gy), a = Math.atan2(wy - my, wx - mx); debris.push({ s, x: wx, y: wy, vx: Math.cos(a) * rnd(700, 1300), vy: rnd(-1500, -900), vr: rnd(-5, 5), r: 0, t: T }); }
-  wipeCity(); for (const q of people.values()) { q.soot = T; q.jump = T; }
+  const keep = Object.entries(S.plots).filter(([k, b]) => b.owner).map(([k, b]) => [+k, Object.assign({}, b, { char: false, hidden: false, sparkle: false })]), owners = Object.assign({}, S.owners);
+  wipeCity(); if (keep.length) { S.town--; S.regen = { plots: keep, owners }; save(true); } for (const q of people.values()) { q.soot = T; q.jump = T; }
+}
+function regenCity() {   // after the nuke, every viewer's house (and gift building) grows back
+  const r = S.regen; S.regen = null; if (!r) return; SPR.clear();
+  r.plots.forEach(([i, b], k) => { b.t = T + Math.min(3, k * 0.04); S.plots[i] = b; }); S.owners = r.owners; dirty = true; save(true);
 }
 function drawNukeWorld(dt) {     // inside the camera transform
   for (let i = debris.length - 1; i >= 0; i--) { const d = debris[i]; d.x += d.vx * dt; d.y += d.vy * dt; d.vy += 1400 * dt; d.r += d.vr * dt; if (T - d.t > 4) { debris.splice(i, 1); continue; }
@@ -464,8 +565,258 @@ function drawNukeScreen(dt) {
   const b = a - 3, fade = clamp((9 - b) / 2.5);
   X.fillStyle = `rgba(255,120,40,${0.28 * fade})`; X.fillRect(0, 0, W, H);
   if (b < 0.9) { X.fillStyle = `rgba(255,255,240,${1 - b / 0.9})`; X.fillRect(0, 0, W, H); }
-  if (b > 7 && !nuke.rebuildSaid) { nuke.rebuildSaid = true; toast(`🏙️ City #${S.town}: let's rebuild!`, YEL); say("The city is gone... Comment house and let's rebuild it together!"); chord([523, 659, 784, 1047]); }
+  if (b > 6.5 && !nuke.rebuildSaid) { nuke.rebuildSaid = true; const back = !!S.regen; regenCity();
+    if (back) { toast("🏠 Everyone's houses are growing back!", YEL); say("Don't worry! Everyone's houses are coming back!"); } else { toast(`🏙️ City #${S.town}: let's rebuild!`, YEL); say("The city is gone... Comment house and let's rebuild it together!"); } chord([523, 659, 784, 1047]); }
   if (b > 9) { nuke = null; nukeCool = T + 30; }
+}
+
+/* ---------------- city events ---------------- */
+// Good events: one every 10 minutes (?every=600). Disasters: host commands only, except tornado/earthquake which also come every 500 likes (kept secret).
+// Nothing here ever removes a viewer's house: fire only chars the top floor black, UFO only moves a house, tornado and earthquake are just for show.
+const EV_INFO = {
+  festival: { icon: '🎆', title: 'FESTIVAL!', sub: 'Likes count double!', dur: 45, col: '#ffd84a' },
+  balloons: { icon: '🎈', title: 'BALLOON PARADE!', sub: 'Comment to ride a balloon!', dur: 45, col: '#ff9ad0' },
+  aurora: { icon: '✨', title: 'AURORA NIGHT!', sub: 'Comment to make your house sparkle', dur: 45, col: '#8affd2' },
+  lucky: { icon: '💰', title: 'LUCKY HOUR!', sub: 'New houses get a golden roof', dur: 45, col: '#ffc83a' },
+  fire: { icon: '🔥', title: 'FIRE!', sub: 'Comment WATER 💧 to put it out', dur: 25, col: '#ff8a5a' },
+  dragon: { icon: '🐉', title: 'A DRAGON!', sub: 'Get ready to comment WATER 💧', dur: 7, col: '#ff6a6a' },
+  ufo: { icon: '🛸', title: 'UFO!', sub: 'Aliens are moving a house…', dur: 11, col: '#9ad8ff' },
+  tornado: { icon: '🌪️', title: 'TORNADO!', sub: 'Hold on to your hats!', dur: 16, col: '#d0d6e0' },
+  quake: { icon: '🌋', title: 'EARTHQUAKE!', sub: 'Everybody hold on!', dur: 9, col: '#ffb36a' }
+};
+const GOOD = ['festival', 'balloons', 'aurora', 'lucky'], GOOD_EVERY = Math.max(60, Number(Q.get('every') || 600));
+let cev = null, nextGood = GOOD_EVERY, lastGood = '', evGap = 0, likeQuake = 0, nextShake = 'quake', weatherCD = -99, lastBalloon = -9;
+const lanterns = [], balloons = [], balloonQ = [], evParts = [], recentNames = [];
+
+function nz(d, g, f0, type = 'lowpass', f1 = f0) {
+  if (!SOUND) return; try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); const n = Math.floor(AC.sampleRate * d), buf = AC.createBuffer(1, n, AC.sampleRate), ch = buf.getChannelData(0), fade = AC.sampleRate * 0.05;
+    for (let i = 0; i < n; i++) ch[i] = (Math.random() * 2 - 1) * Math.min(1, i / fade) * (1 - i / n);
+    const s = AC.createBufferSource(), fl = AC.createBiquadFilter(), v = AC.createGain(); s.buffer = buf; fl.type = type; fl.frequency.setValueAtTime(f0, AC.currentTime); fl.frequency.exponentialRampToValueAtTime(Math.max(30, f1), AC.currentTime + d); v.gain.value = g;
+    s.connect(fl); fl.connect(v); v.connect(AC.destination); s.start(); } catch (e) {}
+}
+function react(lines, frac = 0.3) { for (const q of people.values()) if (Math.random() < frac) { q.bubble = pick(lines); q.bubbleT = T + rnd(0, 1.5); } }
+function bName(b) { return b.type === 'house' ? (b.nick ? `${b.nick}'s house` : 'a house') : b.label ? (b.owner ? `${b.label}'s ${BUILD[b.type][1]}` : b.label) : `the ${BUILD[b.type] ? BUILD[b.type][1] : b.type}`; }
+function activeViewers() { let n = 0; for (const p of people.values()) if (T - p.seen < 90) n++; return n; }
+function plotTop(i) { const [x, y] = plotCenter(i), b = S.plots[i]; return [x, y - (b ? bh(b) : 40) * 0.92]; }
+
+function startEvent(type, by) {
+  if (nuke || !EV_INFO[type]) return false;
+  if (cev) abortEvent();
+  const I = EV_INFO[type], e = Object.assign({ type, t: T, end: T + I.dur, by }, I);
+  if (type === 'fire' || type === 'dragon' || type === 'ufo') {
+    const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !['park', 'fountain'].includes(S.plots[i].type));
+    const tall = ks.filter(i => ['watch', 'tower', 'donut', 'heart', 'office'].includes(S.plots[i].type)), homes = ks.filter(i => S.plots[i].type === 'house'), owned = homes.filter(i => S.plots[i].owner);
+    const pool = type === 'ufo' ? (owned.length ? owned : homes) : type === 'dragon' ? (tall.length ? tall : ks) : (owned.length && Math.random() < 0.7 ? owned : ks);
+    if (!pool.length) { toast(`${I.icon} Nothing to ${type === 'ufo' ? 'move' : 'burn'} yet!`); return false; }
+    e.plot = pick(pool);
+  }
+  cev = e;
+  if (type === 'festival') { say('Festival time! Every like counts double!'); chord([523, 659, 784, 1047], 0.25); react(['yay!!', '🎉🎉', 'party!', 'so pretty']); }
+  else if (type === 'balloons') { balloons.length = 0; balloonQ.length = 0; recentNames.slice(-4).forEach(n => balloonQ.push(n)); say('Balloon parade! Comment to ride a balloon!'); chord([659, 784, 988]); }
+  else if (type === 'aurora') { e.wasDay = !S.night; if (e.wasDay) setWeather('night', null); say('Look up! The northern lights! Comment to make your house sparkle.'); chord([784, 988, 1175], 0.4); react(['wow', 'so pretty ✨', 'look up!']); }
+  else if (type === 'lucky') { say('Lucky hour! Every new house gets a golden roof. Comment house now!'); chord([988, 1175, 1568]); }
+  else if (type === 'fire') return startFire(e.plot, by), true;
+  else if (type === 'dragon') { e.dir = Math.random() < .5 ? 1 : -1; say('A dragon is flying over the city!', true); nz(1.2, 0.07, 500, 'lowpass', 120); beep(110, 1.1, 'sawtooth', 0.03, -60); react(['A DRAGON!', 'RUN!!', '😱', 'is that a dragon?']); }
+  else if (type === 'ufo') {
+    const b = S.plots[e.plot], free = ORDER.filter(i => !S.plots[i]); e.dest = free.length ? pick(free) : e.plot; e.b = b;
+    say(b.nick ? `Aliens! They're taking ${clean(b.nick)}'s house!` : 'Aliens! They are taking a house!', true); beep(300, 1.5, 'sine', 0.04, 500); react(['ALIENS!', '👽👽', 'my house?!', 'no way']);
+  }
+  else if (type === 'tornado') { const v = rnd(3, N - 3), w = rnd(3, N - 3); e.from = Math.random() < .5 ? [-1.5, v] : [v, -1.5]; e.to = e.from[0] < 0 ? [N + 1.5, w] : [w, N + 1.5]; e.pos = e.from.slice(); say('Tornado! Hold on to your hats!', true); nz(7, 0.06, 500, 'lowpass', 180); react(['WHOAAA', 'hold on!!', '🌪️🌪️', 'my hat!']); }
+  else if (type === 'quake') { shakeT = T; say('Earthquake! Hold on, everybody!', true); nz(7, 0.09, 140, 'lowpass', 50); react(['AAAH', 'shaking!!', 'hold on!', '😱']); }
+  toast(`${I.icon} ${I.title.replace(/!$/, '')}${by ? ' — by @' + by : ''}`, I.col);
+  return true;
+}
+function startFire(i, cause) {
+  const b = S.plots[i]; if (!b) return;
+  cev = Object.assign({ type: 'fire', t: T, end: T + EV_INFO.fire.dur, plot: i, water: 0, need: 5 + Math.min(10, Math.floor(activeViewers() / 4)), helpers: [], lastW: new Map(), cause }, EV_INFO.fire);
+  toast(`🔥 ${bName(b)} is on fire!`, '#ff8a5a'); say(`Oh no! ${b.nick ? clean(b.nick) + "'s house" : bName(b)} is on fire! Comment water to put it out!`, true);
+  for (let k = 0; k < 3; k++) setTimeout(() => { beep(760, 0.35, 'triangle', 0.035); setTimeout(() => beep(600, 0.35, 'triangle', 0.035), 380); }, k * 760);
+  react(['FIRE!!', 'WATER!', '🔥🔥', 'call the firemen!'], 0.25);
+}
+function abortEvent() {   // stop the current event right away (nuke, reset, or a new event)
+  if (!cev) return; const e = cev; cev = null;
+  if (e.type === 'ufo' && e.b) { e.b.hidden = false; if (!e.placed) SPR.delete(e.plot); }
+  if (e.type === 'aurora' && e.wasDay) setWeather('day', null);
+  evGap = T + 30;
+}
+function endEvent() {
+  const e = cev; if (!e) return; cev = null; evGap = T + 45;
+  if (e.type === 'aurora' && e.wasDay) setWeather('day', null);
+  if (e.type === 'tornado') toast('🌤️ The tornado is gone. Everyone is safe!', '#d0e8ff');
+  if (e.type === 'quake') toast('😮‍💨 The shaking stopped. Everyone is safe!', '#ffe0b0');
+}
+function fireOut() {
+  const e = cev, b = S.plots[e.plot], who = [...new Set(e.helpers)].slice(0, 3); cev = null; evGap = T + 45;
+  toast(`🚒 Fire's out! Thanks ${who.map(n => '@' + n).join(', ')}`, '#8ad8ff'); chord([523, 659, 784, 1047]);
+  say(`The fire is out! Thank you ${names(who.map(n => clean(n)))}!`); if (b) focusOn(e.plot, '💧 Saved!', 3);
+  for (let k = 0; k < 60; k++) confetti.push({ x: rnd(0, W), y: rnd(-300, 0), vx: rnd(-40, 40), vy: rnd(180, 360), r: rnd(0, 6), c: ['#4aa8ff', '#8ad8ff', '#ffffff'][k % 3] });
+}
+function fireBurn() {
+  const e = cev, b = S.plots[e.plot]; cev = null; evGap = T + 45;
+  if (b) { b.char = true; dirty = true; toast(`🖤 ${bName(b)} got a burnt ${b.type === 'house' ? 'top floor' : 'top'}`, '#c8b8b0'); say(`Too late! The top of ${b.nick ? clean(b.nick) + "'s house" : bName(b)} got burnt.`); focusOn(e.plot, '🖤 Burnt… but still standing', 3); }
+  nz(1.5, 0.05, 300, 'lowpass', 80);
+}
+function spray(p) {
+  const e = cev, pl = PLOTS[e.plot], [tx, ty] = iso(...nearRoadPoint(pl.gx + .5, pl.gy + .5)), [fx2, fy2] = plotTop(e.plot);
+  for (let k = 0; k < 14; k++) { const tt = rnd(0.55, 0.8); evParts.push({ k: 'water', x: tx, y: ty - 30, vx: (fx2 - tx) / tt + rnd(-30, 30), vy: (fy2 - ty + 30) / tt - 0.5 * 900 * tt + rnd(-40, 20), t: T + k * 0.02, life: tt + 0.1 }); }
+  nz(0.5, 0.04, 1500, 'lowpass', 600);
+}
+function ufoPos(e) {
+  const a = T - e.t, [ax, ay] = plotCenter(e.plot), [bx, by] = plotCenter(e.dest), H0 = 320;
+  if (a < 2) { const k = ease(a / 2); return [ax - 700 * (1 - k), ay - H0 - 900 * (1 - k), 0]; }
+  if (a < 4) return [ax, ay - H0, ease((a - 2) / 2) * 150];
+  if (a < 7.5) { const k = ease((a - 4) / 3.5); return [ax + (bx - ax) * k, ay + (by - ay) * k - H0, 150]; }
+  if (a < 9) return [bx, by - H0, (1 - ease((a - 7.5) / 1.5)) * 150];
+  const k = ease((a - 9) / 2); return [bx + 700 * k, by - H0 - 900 * k, 0];
+}
+function placeUfoHouse(e) {
+  e.placed = true; const A = e.plot, b = e.b; let B = e.dest;
+  if (B !== A && S.plots[B]) { const f = ORDER.filter(i => !S.plots[i]); B = f.length ? pick(f) : A; }
+  if (S.plots[A] === b) delete S.plots[A]; S.plots[B] = b; b.hidden = false; SPR.delete(A); SPR.delete(B); pops.push({ i: B, t: T });
+  if (b.owner && b.type === 'house') S.owners[b.owner] = B; dirty = true; e.plot = B; e.dest = B;
+  toast(B === A ? `🛸 The aliens put ${bName(b)} back!` : `🛸 Aliens moved ${bName(b)}!`, '#9ad8ff'); boom();
+}
+
+function eventsTick(dt) {
+  if (nuke) return;
+  if (!cev && T >= nextGood) { const g = pick(GOOD.filter(x => x !== lastGood)); lastGood = g; startEvent(g); nextGood = T + GOOD_EVERY; }
+  if (!cev && likeQuake >= 500 && T > evGap) { likeQuake = Math.min(likeQuake - 500, 499); startEvent(nextShake); nextShake = nextShake === 'quake' ? 'tornado' : 'quake'; }
+  if (!cev) return; const e = cev, a = T - e.t;
+  if (e.type === 'festival') { if (T - fireT > 4.5) fireT = T; if (Math.random() < dt * 3 && lanterns.length < 40) lanterns.push({ x: rnd(60, W - 60), y: H + 30, vy: rnd(45, 85), p: rnd(0, 6), s: rnd(0.8, 1.25) }); }
+  if (e.type === 'balloons' && balloonQ.length && balloons.length < 6 && T - lastBalloon > 2.4 && e.end - T > 6) { lastBalloon = T; const dir = Math.random() < .5 ? 1 : -1; balloons.push({ name: balloonQ.shift(), x: dir > 0 ? -90 : W + 90, y: rnd(1490, 1600), vx: dir * rnd(60, 85), col: pick([PINK, YEL, TEAL, BLUE, '#ff9a4a', '#b48aff']), p: rnd(0, 6) }); }
+  if (e.type === 'fire') {
+    if (!S.plots[e.plot]) { cev = null; return; }
+    if (Math.random() < dt * 2) nz(0.25, 0.02, 900, 'lowpass', 300);
+    if (Math.random() < dt * 6) { const [x, y] = plotTop(e.plot); evParts.push({ k: 'smoke', x: x + rnd(-25, 25), y: y - 20, vx: rnd(-10, 25), vy: rnd(-90, -60), t: T, life: 3.5 }); }
+    if (e.water >= e.need) return fireOut();
+    if (T > e.end) return fireBurn();
+    return;
+  }
+  if (e.type === 'dragon') {
+    if (!S.plots[e.plot]) { cev = null; return; }
+    if (a > 3 && a < 5) { const m = dragonMouth(e), [tx, ty] = plotTop(e.plot); for (let k = 0; k < 3; k++) evParts.push({ k: 'flame', x: m[0], y: m[1], vx: (tx - m[0]) / 0.45 + rnd(-60, 60), vy: (ty - m[1]) / 0.45 + rnd(-60, 60), t: T, life: 0.5 }); if (!e.roared) { e.roared = true; nz(2, 0.06, 900, 'lowpass', 200); } }
+    if (T > e.end) { const i = e.plot; cev = null; startFire(i, 'dragon'); }
+    return;
+  }
+  if (e.type === 'ufo') { e.b.hidden = a >= 2 && !e.placed; if (a >= 9 && !e.placed) placeUfoHouse(e); }
+  if (e.type === 'tornado') { const k = clamp(a / e.dur); e.pos = [e.from[0] + (e.to[0] - e.from[0]) * k, e.from[1] + (e.to[1] - e.from[1]) * k]; }
+  if (e.type === 'quake' && a < 7 && Math.random() < dt * 8) { const ks = Object.keys(S.plots); if (ks.length) { const [x, y] = plotCenter(+pick(ks)); for (let k = 0; k < 4; k++) evParts.push({ k: 'dust', x: x + rnd(-40, 40), y: y + rnd(-10, 20), vx: rnd(-30, 30), vy: rnd(-40, -15), t: T, life: 1.6 }); } }
+  if (T > e.end) endEvent();
+}
+function evCam() {   // where the camera looks during an event (null = normal camera)
+  const e = cev; if (!e) return null;
+  if (e.type === 'fire') { const [x, y] = plotTop(e.plot); return { x, y: y + 60, z: 0.9 }; }
+  if (e.type === 'dragon') { const [x, y] = plotTop(e.plot); return { x, y: y - 60, z: 0.72 }; }
+  if (e.type === 'ufo') { const [x, y] = ufoPos(e); return { x, y: y + 200, z: 0.72 }; }
+  if (e.type === 'tornado' && e.pos) { const [x, y] = iso(...e.pos); return { x, y: y - 160, z: 0.62 }; }
+  if (e.type === 'quake') return { x: 0, y: MID * TH - 40, z: FIT_Z };
+  return null;
+}
+function quakeK() { if (!cev || cev.type !== 'quake') return 0; const a = T - cev.t; return clamp(a / 0.8) * clamp((cev.end - T) / 1.5); }
+
+/* ---- drawing: inside the camera ---- */
+function dragonPos(e) {
+  const a = T - e.t, [tx, ty] = plotTop(e.plot), hx = tx - e.dir * 330, hy = ty - 230;
+  if (a < 3) { const k = ease(a / 3); return [hx - e.dir * 1100 * (1 - k), hy - 260 * (1 - k)]; }
+  if (a < 5) return [hx, hy + Math.sin(a * 3) * 10];
+  const k = ease((a - 5) / 2); return [hx + e.dir * 1300 * k, hy - 400 * k];
+}
+function dragonMouth(e) { const [x, y] = dragonPos(e); return [x + e.dir * 128 * 1.6, y - 48 * 1.6]; }
+function drawDragon(x, y, dir) {
+  const f = Math.sin(T * 8), body = '#c8343a', wing = '#8a1f2a', belly = '#ffb35a';
+  X.save(); X.translate(x, y); X.scale(dir * 1.6, 1.6); X.strokeStyle = INK; X.lineWidth = 3; X.lineJoin = 'round';
+  const wingP = (o, col) => { const tip = -24 - 120 * f; X.fillStyle = col; X.beginPath(); X.moveTo(18 + o, -14); X.lineTo(-6 + o, tip); X.quadraticCurveTo(-30 + o, -10 - 70 * f, -48 + o, -18 - 40 * f); X.quadraticCurveTo(-52 + o, -16 - 20 * f, -60 + o, -10 - 20 * f); X.quadraticCurveTo(-40 + o, -6, -24 + o, -10); X.closePath(); X.fill(); X.stroke(); };
+  wingP(14, shade(wing, .7));
+  X.fillStyle = body; X.beginPath(); X.moveTo(-40, -10); X.quadraticCurveTo(-120, -24 + f * 6, -180, 16); X.quadraticCurveTo(-118, 4, -40, 14); X.closePath(); X.fill(); X.stroke();
+  X.beginPath(); X.moveTo(-178, 16); X.lineTo(-206, 2); X.lineTo(-198, 30); X.closePath(); X.fill(); X.stroke();
+  for (const lx of [-20, 22]) { X.beginPath(); X.moveTo(lx, 14); X.lineTo(lx - 6, 36); X.lineTo(lx + 6, 36); X.closePath(); X.fill(); X.stroke(); }
+  X.beginPath(); X.ellipse(0, 0, 62, 26, 0, 0, 7); X.fill(); X.stroke(); X.fillStyle = belly; X.beginPath(); X.ellipse(6, 11, 42, 11, 0, 0, 7); X.fill();
+  X.fillStyle = body; X.beginPath(); X.moveTo(38, -18); X.quadraticCurveTo(70, -30, 86, -58); X.lineTo(104, -46); X.quadraticCurveTo(84, -12, 50, 6); X.closePath(); X.fill(); X.stroke();
+  X.beginPath(); X.ellipse(104, -56, 28, 17, -0.15, 0, 7); X.fill(); X.stroke(); X.beginPath(); X.moveTo(118, -60); X.lineTo(138, -52); X.lineTo(120, -44); X.closePath(); X.fill(); X.stroke();
+  X.fillStyle = '#f2e6c8'; for (const hx of [92, 104]) { X.beginPath(); X.moveTo(hx, -70); X.lineTo(hx - 14, -92); X.lineTo(hx + 4, -72); X.closePath(); X.fill(); X.stroke(); }
+  X.fillStyle = YEL; X.beginPath(); X.arc(108, -60, 5, 0, 7); X.fill(); X.fillStyle = INK; X.fillRect(107, -64, 2.5, 8);
+  for (let k = 0; k < 4; k++) { X.fillStyle = belly; X.beginPath(); X.moveTo(-30 + k * 18, -24); X.lineTo(-24 + k * 18, -36); X.lineTo(-18 + k * 18, -24); X.closePath(); X.fill(); }
+  wingP(0, wing);
+  X.restore();
+}
+function drawFlames(x, y, k) {   // k = how strong the fire is (0..1)
+  X.save(); X.globalCompositeOperation = 'lighter'; const rg = X.createRadialGradient(x, y - 20, 5, x, y - 20, 120); rg.addColorStop(0, `rgba(255,150,40,${0.5 * k})`); rg.addColorStop(1, 'rgba(255,80,20,0)'); X.fillStyle = rg; X.fillRect(x - 120, y - 140, 240, 240); X.restore();
+  for (let j = 0; j < 7; j++) { const ox = (j - 3) * 13, h = (55 + 40 * Math.abs(Math.sin(T * 9 + j * 1.7))) * (0.4 + 0.6 * k), w = 15 + (j % 2) * 5;
+    const g = X.createLinearGradient(0, y, 0, y - h); g.addColorStop(0, '#ff3a1a'); g.addColorStop(0.5, '#ff9a2a'); g.addColorStop(1, '#ffe86a'); X.fillStyle = g;
+    X.beginPath(); X.moveTo(x + ox - w, y); X.quadraticCurveTo(x + ox - w, y - h * .55, x + ox + Math.sin(T * 7 + j) * 6, y - h); X.quadraticCurveTo(x + ox + w, y - h * .55, x + ox + w, y); X.closePath(); X.fill(); }
+}
+function drawTruck(x, y) {
+  X.save(); X.translate(x, y); X.strokeStyle = 'rgba(8,10,18,0.7)'; X.lineWidth = 2;
+  X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(0, 4, 46, 16, 0, 0, 7); X.fill();
+  X.fillStyle = '#b8262a'; rr(X, -42, -30, 84, 30, 6); X.fill(); X.stroke(); X.fillStyle = '#e03a3a'; rr(X, -42, -40, 54, 14, 4); X.fill(); X.stroke();
+  X.fillStyle = '#9ccbe8'; X.fillRect(18, -26, 18, 12); X.strokeStyle = '#d8d8d8'; X.lineWidth = 3; X.beginPath(); X.moveTo(-40, -44); X.lineTo(10, -54); X.stroke();
+  const on = Math.floor(T * 6) % 2; X.fillStyle = on ? '#ff3a3a' : '#4a8aff'; X.fillRect(-10, -48, 8, 6); X.fillStyle = on ? '#4a8aff' : '#ff3a3a'; X.fillRect(2, -48, 8, 6);
+  X.fillStyle = INK; for (const wx of [-26, 24]) { X.beginPath(); X.arc(wx, 0, 7, 0, 7); X.fill(); }
+  X.restore();
+}
+function drawUfo(x, y) {
+  X.save(); X.translate(x, y); X.strokeStyle = INK; X.lineWidth = 4;
+  X.fillStyle = 'rgba(170,230,255,0.85)'; X.beginPath(); X.ellipse(0, -18, 46, 34, 0, Math.PI, 0); X.fill(); X.stroke();
+  X.fillStyle = '#9aa4b4'; X.beginPath(); X.ellipse(0, 0, 110, 28, 0, 0, 7); X.fill(); X.stroke(); X.fillStyle = '#6a7484'; X.beginPath(); X.ellipse(0, 10, 60, 12, 0, 0, 7); X.fill();
+  for (let k = 0; k < 7; k++) { const a = k / 7 * Math.PI * 2 + T * 3, lx = Math.cos(a) * 88, ly = Math.sin(a) * 18; if (ly < -2) continue; X.fillStyle = (k + Math.floor(T * 5)) % 3 === 0 ? '#fff27a' : '#7affc8'; X.beginPath(); X.arc(lx, ly + 2, 7, 0, 7); X.fill(); }
+  X.restore();
+}
+function drawEventWorld(dt) {
+  const e = cev;
+  if (e && e.type === 'fire' && S.plots[e.plot]) { const pl = PLOTS[e.plot], [rx, ry] = iso(...nearRoadPoint(pl.gx + .5, pl.gy + .5)), [x, y] = plotTop(e.plot); drawTruck(rx, ry); drawFlames(x, y, 1 - e.water / e.need * 0.8); }
+  if (e && e.type === 'dragon') { const [x, y] = dragonPos(e); drawDragon(x, y, e.dir); }
+  if (e && e.type === 'ufo') {
+    const [ux, uy, lift] = ufoPos(e), a = T - e.t;
+    if (a > 1.8 && a < 9.2) { X.save(); X.globalCompositeOperation = 'lighter'; const g = X.createLinearGradient(0, uy, 0, uy + 330); g.addColorStop(0, 'rgba(140,255,200,0.45)'); g.addColorStop(1, 'rgba(140,255,200,0.08)'); X.fillStyle = g; X.beginPath(); X.moveTo(ux - 40, uy + 12); X.lineTo(ux + 40, uy + 12); X.lineTo(ux + 110, uy + 335); X.lineTo(ux - 110, uy + 335); X.closePath(); X.fill(); X.restore(); }
+    if (e.b && e.b.hidden) { const s = spriteFor(e.plot, e.b); X.save(); X.translate(ux, uy + 320 - lift); X.rotate(Math.sin(T * 3) * 0.06 * clamp(lift / 60)); X.drawImage(s.c, -s.ax, -s.ay); X.restore(); }
+    drawUfo(ux, uy);
+  }
+  if (e && e.type === 'tornado' && e.pos) {
+    const [x, y] = iso(...e.pos); X.save(); X.fillStyle = 'rgba(120,100,80,0.35)'; X.beginPath(); X.ellipse(x, y, 90, 36, 0, 0, 7); X.fill();
+    for (let k = 0; k < 16; k++) { const yy = y - k * 34, r = 16 + k * k * 0.75, sw = Math.sin(T * 3 + k * 0.45) * k * 2.4; X.fillStyle = `rgba(160,166,178,${0.5 - k * 0.012})`; X.strokeStyle = 'rgba(70,76,90,0.45)'; X.lineWidth = 3; X.beginPath(); X.ellipse(x + sw, yy, r, r * 0.32, 0, 0, 7); X.fill(); X.stroke();
+      X.strokeStyle = 'rgba(240,244,250,0.45)'; X.beginPath(); X.ellipse(x + sw, yy, r * 0.8, r * 0.25, 0, (T * 6 + k) % 6.28, (T * 6 + k) % 6.28 + 1.4); X.stroke(); }
+    for (let j = 0; j < 14; j++) { const ang = T * 5 + j * 2.1, hh = (j * 37) % 420, r = 30 + hh * 0.35; X.fillStyle = j % 3 ? '#7ac85a' : '#c8a070'; X.fillRect(x + Math.cos(ang) * r - 4, y - hh + Math.sin(ang) * r * 0.3 - 3, 8, 6); }
+    X.restore();
+  }
+  for (let i = evParts.length - 1; i >= 0; i--) { const p = evParts[i], a = T - p.t; if (a < 0) continue; if (a > p.life) { evParts.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt; const k = a / p.life;
+    if (p.k === 'water') { p.vy += 900 * dt; X.fillStyle = 'rgba(140,210,255,0.9)'; X.beginPath(); X.arc(p.x, p.y, 6, 0, 7); X.fill(); }
+    else if (p.k === 'smoke') { X.fillStyle = `rgba(60,58,64,${0.45 * (1 - k)})`; X.beginPath(); X.arc(p.x, p.y, 14 + k * 40, 0, 7); X.fill(); }
+    else if (p.k === 'flame') { X.fillStyle = k < .5 ? '#ffe86a' : '#ff7a2a'; X.globalAlpha = 1 - k; X.beginPath(); X.arc(p.x, p.y, 12 + k * 14, 0, 7); X.fill(); X.globalAlpha = 1; }
+    else if (p.k === 'dust') { X.fillStyle = `rgba(170,150,120,${0.5 * (1 - k)})`; X.beginPath(); X.arc(p.x, p.y, 10 + k * 22, 0, 7); X.fill(); }
+  }
+  if (evParts.length > 500) evParts.splice(0, evParts.length - 500);
+}
+
+/* ---- drawing: on the screen ---- */
+function aurora() {
+  if (!cev || cev.type !== 'aurora') return; const a = clamp((T - cev.t) / 3) * clamp((cev.end - T) / 3);
+  X.save(); X.globalCompositeOperation = 'lighter';
+  for (let r = 0; r < 3; r++) { const base = 560 + r * 80, g = X.createLinearGradient(0, base - 60, 0, base + 260); g.addColorStop(0, 'rgba(160,90,255,0)'); g.addColorStop(0.35, r === 1 ? 'rgba(170,110,255,0.32)' : 'rgba(80,255,170,0.34)'); g.addColorStop(1, 'rgba(80,255,170,0)');
+    X.globalAlpha = a; X.fillStyle = g; X.beginPath(); const wave = (x) => Math.sin(x * 0.006 + T * 0.5 + r * 2) * 55 + Math.sin(x * 0.014 - T * 0.8 + r) * 22;
+    X.moveTo(0, base + wave(0)); for (let x = 40; x <= W; x += 40) X.lineTo(x, base + wave(x)); for (let x = W; x >= 0; x -= 40) X.lineTo(x, base + 240 + wave(x) * 0.6); X.closePath(); X.fill(); }
+  X.restore();
+}
+function skyShow(dt) {   // lanterns and balloons float over the city
+  for (let i = lanterns.length - 1; i >= 0; i--) { const l = lanterns[i]; l.y -= l.vy * dt; const x = l.x + Math.sin(T * 0.8 + l.p) * 18; if (l.y < 560) { lanterns.splice(i, 1); continue; }
+    const fade = clamp((l.y - 560) / 160); X.save(); X.globalAlpha = fade; X.globalCompositeOperation = 'lighter'; const rg = X.createRadialGradient(x, l.y, 2, x, l.y, 40 * l.s); rg.addColorStop(0, 'rgba(255,180,80,0.5)'); rg.addColorStop(1, 'rgba(255,120,40,0)'); X.fillStyle = rg; X.fillRect(x - 40, l.y - 40, 80, 80);
+    X.globalCompositeOperation = 'source-over'; X.fillStyle = '#ff7a3a'; rr(X, x - 10 * l.s, l.y - 14 * l.s, 20 * l.s, 26 * l.s, 6 * l.s); X.fill(); X.fillStyle = '#ffd27a'; X.fillRect(x - 6 * l.s, l.y + 6 * l.s, 12 * l.s, 4 * l.s); X.restore(); }
+  const remind = T % 30 < 4.2;
+  for (let i = balloons.length - 1; i >= 0; i--) { const b = balloons[i]; b.x += b.vx * dt; if (b.x < -160 || b.x > W + 160) { balloons.splice(i, 1); continue; }
+    const y = b.y + Math.sin(T * 1.3 + b.p) * 10, x = b.x; X.save(); X.strokeStyle = INK; X.lineWidth = 3;
+    X.strokeStyle = 'rgba(30,24,30,0.8)'; X.lineWidth = 2; X.beginPath(); X.moveTo(x - 20, y + 30); X.lineTo(x - 11, y + 58); X.moveTo(x + 20, y + 30); X.lineTo(x + 11, y + 58); X.stroke();
+    X.strokeStyle = INK; X.lineWidth = 3; X.fillStyle = b.col; X.beginPath(); X.arc(x, y - 6, 42, Math.PI * 0.8, Math.PI * 2.2); X.quadraticCurveTo(x + 22, y + 26, x + 9, y + 36); X.lineTo(x - 9, y + 36); X.quadraticCurveTo(x - 22, y + 26, x - 42 * Math.cos(Math.PI * 0.2), y - 6 + 42 * Math.sin(Math.PI * 0.2)); X.closePath(); X.fill(); X.stroke();
+    X.fillStyle = 'rgba(255,255,255,0.35)'; X.beginPath(); X.ellipse(x, y - 6, 12, 40, 0, 0, 7); X.fill(); X.fillStyle = '#8a5a34'; rr(X, x - 13, y + 56, 26, 18, 4); X.fill(); X.stroke();
+    X.restore(); if (!remind) pill(b.name.slice(0, 16), x, y + 92, `800 20px ${FONT}`, 'rgba(14,16,26,0.82)', '#ffffff', 8, 28); }
+}
+function eventCard() {
+  if (!cev || nuke) return; const e = cev, x = 24, y = 848, w = 656, h = 92, a = clamp((T - e.t) / 0.4);
+  X.save(); X.globalAlpha = a; X.fillStyle = 'rgba(14,16,26,0.9)'; rr(X, x, y, w, h, 24); X.fill(); X.strokeStyle = e.col; X.lineWidth = 3; X.stroke();
+  X.textAlign = 'left'; X.font = `900 34px ${FONT}`; X.fillStyle = e.col; X.fillText(`${e.icon} ${e.title}`, x + 22, y + 42, w - 140);
+  const left = Math.max(0, Math.ceil(e.end - T)); X.textAlign = 'right'; X.font = `800 26px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText(`0:${String(left).padStart(2, '0')}`, x + w - 22, y + 40);
+  X.textAlign = 'left'; X.font = `700 22px ${FONT}`; X.fillStyle = '#e8eef8'; X.fillText(e.type === 'fire' ? `${e.sub}   💧 ${e.water}/${e.need}` : e.sub, x + 22, y + 74, w - 44);
+  X.fillStyle = 'rgba(255,255,255,0.15)'; X.fillRect(x + 22, y + h - 9, w - 44, 4); X.fillStyle = e.col; X.fillRect(x + 22, y + h - 9, (w - 44) * clamp((e.end - T) / (e.end - e.t)), 4);
+  X.restore();
 }
 
 /* ---------------- TikFinity connection ---------------- */
@@ -511,6 +862,7 @@ if (DEMO) setInterval(() => { const r = Math.random(); fake(r < 0.4 ? 'like' : r
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase(), m = { l: 'like', c: 'chat', h: 'house', '1': 'g1', '2': 'g2', '3': 'g3', '4': 'g4', '5': 'g5', '6': 'nuke', x: 'nuke', f: 'follow', s: 'share' };
   if (m[k]) fake(m[k]);
+  const ek = { '7': 'festival', '8': 'balloons', '9': 'aurora', '0': 'lucky', i: 'fire', g: 'dragon', y: 'ufo', o: 'tornado', q: 'quake' }; if (ek[k]) startEvent(ek[k]); if (k === 'p') onComment(du(), 'water');
   if (k === 'v') say(`Voice check. Hi ${sayName({ nick: 'mika.draws_22', id: 'mika' })}, thank you for the follow! Your house gets a golden star.`);
   const w = { r: 'rain', n: 'snow', u: 'sun', t: 'storm', w: 'wind', k: S.night ? 'day' : 'night' }; if (w[k]) setWeather(w[k], 'test');
 });
@@ -550,8 +902,8 @@ function pill(text, x, y, font, bg, fg, padX = 10, h = 26) {
   X.font = font; const w = X.measureText(text).width + padX * 2; X.fillStyle = bg; rr(X, x - w / 2, y - h / 2, w, h, h / 2); X.fill(); X.fillStyle = fg; X.textAlign = 'center'; X.textBaseline = 'middle'; X.fillText(text, x, y + 1); X.textBaseline = 'alphabetic'; return w;
 }
 function world(dt) {
-  const z = cam.z; let shx = 0; if (T - shakeT < 0.7) shx = Math.sin(T * 60) * 10 * (1 - (T - shakeT) / 0.7);
-  X.save(); X.setTransform(z, 0, 0, z, CX - cam.x * z + shx, CY - cam.y * z);
+  const z = cam.z; let shx = 0, shy = 0; if (T - shakeT < 0.7) shx = Math.sin(T * 60) * 10 * (1 - (T - shakeT) / 0.7); const qk = quakeK(); if (qk) { shx += Math.sin(T * 47) * 9 * qk; shy = Math.cos(T * 39) * 5 * qk; }
+  X.save(); X.setTransform(z, 0, 0, z, CX - cam.x * z + shx, CY - cam.y * z + shy);
   if (!ground) buildGround(); X.drawImage(ground.c, -ground.ox, -ground.oy);
   if (weather.type === 'snow') { X.fillStyle = `rgba(240,246,255,${0.35 * weather.k})`; X.beginPath(); X.moveTo(...iso(0, 0)); X.lineTo(...iso(N, 0)); X.lineTo(...iso(N, N)); X.lineTo(...iso(0, N)); X.closePath(); X.fill(); }
   // pulse ring on the focused plot
@@ -559,23 +911,26 @@ function world(dt) {
   // visible area in world units, for skipping off-screen things
   const vx0 = cam.x - CX / z - 200, vx1 = cam.x + (W - CX) / z + 200, vy0 = cam.y - CY / z - 100, vy1 = cam.y + (H - CY) / z + 450;
   const items = [];
-  for (const k in S.plots) { const i = +k, pl = PLOTS[i], [wx, wy] = iso(pl.gx, pl.gy); if (wx < vx0 || wx > vx1 || wy < vy0 || wy > vy1) continue; items.push({ d: pl.gx + pl.gy + 1.6, f: () => drawBuilding(i, wx, wy) }); }
+  for (const k in S.plots) { const i = +k, pl = PLOTS[i], [wx, wy] = iso(pl.gx, pl.gy); if (S.plots[k].hidden || wx < vx0 || wx > vx1 || wy < vy0 || wy > vy1) continue; items.push({ d: pl.gx + pl.gy + 1.6, f: () => drawBuilding(i, wx, wy) }); }
   for (const c of cars) { const [gx, gy] = carPos(c); items.push({ d: gx + gy, f: () => drawCar(c) }); }
   for (const p of people.values()) items.push({ d: p.gx + p.gy, f: () => drawPerson(p) });
   items.sort((a, b) => a.d - b.d); for (const it of items) it.f();
   for (let i = pops.length - 1; i >= 0; i--) { const p = pops[i], a = T - p.t; if (a > 0.8) { pops.splice(i, 1); continue; } const [x, y] = plotCenter(p.i); X.save(); X.globalAlpha = 1 - a / 0.8; X.strokeStyle = '#ffffff'; X.lineWidth = 6; X.beginPath(); X.ellipse(x, y, 40 + a * 160, 20 + a * 80, 0, 0, 7); X.stroke(); X.restore(); }
-  drawNukeWorld(dt);
+  drawEventWorld(dt); drawNukeWorld(dt);
   X.restore();
 }
 function drawBuilding(i, wx, wy) {
   const b = S.plots[i], s = spriteFor(i, b), age = T - b.t, k = age < 0.6 ? ease(clamp(age / 0.6)) * (1 + 0.2 * Math.sin(age * 12) * (1 - age / 0.6)) : 1;
-  if (k >= 0.999) X.drawImage(s.c, wx - s.ax, wy - s.ay);
-  else { X.save(); X.translate(wx, wy + TH / 2); X.scale(1, k); X.drawImage(s.c, -s.ax, -s.ay - TH / 2); X.restore(); }
+  let ox = 0, oy = 0, sk = 0; const qk = quakeK(); if (qk) { ox = Math.sin(T * 31 + i * 1.7) * 2.5 * qk; oy = Math.sin(T * 38 + i) * 3 * qk; }
+  if (cev && cev.type === 'tornado' && cev.pos) { const pl = PLOTS[i], d = Math.hypot(pl.gx + .5 - cev.pos[0], pl.gy + .5 - cev.pos[1]); if (d < 2.6) sk = Math.sin(T * 12 + i) * 0.14 * (1 - d / 2.6); }
+  if (k >= 0.999 && !ox && !oy && !sk) X.drawImage(s.c, wx - s.ax, wy - s.ay);
+  else if (k > 0.001) { X.save(); X.translate(wx + ox, wy + TH / 2 + oy); if (sk) X.transform(1, 0, sk, 1, 0, 0); X.scale(1, k); X.drawImage(s.c, -s.ax, -s.ay - TH / 2); X.restore(); }
+  if (b.sparkle && k > 0.9) { const top = wy + TH / 2 - bh(b) - 10; X.save(); X.globalCompositeOperation = 'lighter'; for (let j = 0; j < 3; j++) { const tw = Math.max(0, Math.sin(T * 3 + j * 2.1 + i)), sx = wx + (j - 1) * 26, sy = top - 12 + ((j * 13) % 20), r = 9 * tw; X.fillStyle = `rgba(200,255,235,${0.9 * tw})`; X.beginPath(); X.moveTo(sx, sy - r); X.lineTo(sx + r * .25, sy - r * .25); X.lineTo(sx + r, sy); X.lineTo(sx + r * .25, sy + r * .25); X.lineTo(sx, sy + r); X.lineTo(sx - r * .25, sy + r * .25); X.lineTo(sx - r, sy); X.lineTo(sx - r * .25, sy - r * .25); X.closePath(); X.fill(); } X.restore(); }
   if (b.type === 'heart') { const [x, y] = [wx, wy + TH / 2 - 350]; X.save(); X.globalCompositeOperation = 'lighter'; const r = 70 + Math.sin(T * 5) * 10, rg = X.createRadialGradient(x, y, 5, x, y, r); rg.addColorStop(0, 'rgba(255,92,138,0.5)'); rg.addColorStop(1, 'rgba(255,92,138,0)'); X.fillStyle = rg; X.fillRect(x - r, y - r, r * 2, r * 2); X.restore(); }
 }
 function labels() {   // name signs, name tags and speech bubbles (drawn at normal size on top of the city)
   const z = cam.z, sc = [];
-  for (const k in S.plots) { const b = S.plots[k]; if (!b.nick && !b.label) continue; const i = +k, [wx, wy] = plotCenter(i), [sx, sy] = toScreen(wx, wy - bh(b) - 14); if (sx < -60 || sx > W + 60 || sy < 560 || sy > H) continue; sc.push({ b, i, sx, sy, d: Math.hypot(sx - CX, sy - CY) }); }
+  for (const k in S.plots) { const b = S.plots[k]; if ((!b.nick && !b.label) || b.hidden || T < b.t || (cev && (cev.type === 'fire' || cev.type === 'dragon') && cev.plot == k)) continue; const i = +k, [wx, wy] = plotCenter(i), [sx, sy] = toScreen(wx, wy - bh(b) - 14); if (sx < -60 || sx > W + 60 || sy < 560 || sy > H) continue; sc.push({ b, i, sx, sy, d: Math.hypot(sx - CX, sy - CY) }); }
   sc.sort((a, b) => a.d - b.d); const fz = Math.round(13 + 8 * clamp((z - 0.4) / 0.6));
   for (const L of sc.slice(0, z > 0.85 ? 14 : 10)) { if (focus && focus.i === L.i) continue; const gold = L.b.star; pill((gold ? '⭐ ' : '') + (L.b.nick || L.b.label), L.sx, L.sy, `800 ${fz}px ${FONT}`, gold ? 'rgba(255,200,58,0.95)' : 'rgba(14,16,26,0.82)', gold ? INK : '#ffffff', 8, fz + 10); }
   // people name tags: when zoomed in, or for anyone who just did something
@@ -674,7 +1029,7 @@ function hud() {
   X.fillStyle = 'rgba(20,24,38,0.85)'; rr(X, 120, 360, 840, 48, 24); X.fill(); const gr = X.createLinearGradient(120, 0, 960, 0); gr.addColorStop(0, TEAL); gr.addColorStop(1, YEL); X.fillStyle = gr; rr(X, 126, 366, Math.max(36, 828 * k), 36, 18); X.fill();
   X.font = `800 25px ${FONT}`; X.lineWidth = 6; X.strokeStyle = INK; X.fillStyle = '#ffffff'; const lb = resetAt ? 'City full! New city coming… 🎉' : `Likes build next: ${BUILD[nextT][0]} ${BUILD[nextT][1]}  ${Math.floor(k * 100)}%`; X.strokeText(lb, 540, 393); X.fillText(lb, 540, 393);
   X.restore();
-  houseBanner();
+  houseBanner(); eventCard();
   if (!(nuke && T - nuke.t < 3)) {
     toasts.forEach((t, i) => { const a = T - t.t; if (a > 6) return; X.save(); X.globalAlpha = clamp((6 - a) / 0.5) * clamp(a / 0.2); X.font = `800 24px ${FONT}`; X.textAlign = 'left'; const w = Math.min(640, X.measureText(t.text).width + 34);
       X.fillStyle = 'rgba(14,16,26,0.86)'; rr(X, 24, 576 + i * 50, w, 42, 21); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 41, 605 + i * 50, 606); X.restore(); });
@@ -703,10 +1058,12 @@ function frame(now) {
   for (const p of people.values()) walk(p, dt);
   for (let i = 0; i < cars.length; i++) { const c = cars[i]; c.t += c.dir * c.v * dt; if (c.t < -1.5 || c.t > N + 1.5) cars[i] = newCar(true); }
   updateCam(dt);
-  sky(); world(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); hud();
+  eventsTick(dt);
+  sky(); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); hud();
   if (T - lastSave > 2) { lastSave = T; save(); }
 }
 requestAnimationFrame(frame);
+Music.start();
 </script>
 </body>
 </html>
