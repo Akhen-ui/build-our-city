@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniGames — Now You Know Animations</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: "Inter", "Segoe UI", Arial, sans-serif; background: #0d0b14; color: #f2eee8; display: flex; justify-content: center; }
+  main { max-width: 720px; width: 100%; padding: 40px 20px 60px; }
+  h1 { font-size: 34px; margin: 0 0 6px; } p.lead { color: #b8b2c4; margin: 0 0 28px; }
+  .card { background: #17141f; border: 1px solid #2c2738; border-radius: 18px; padding: 20px; margin-bottom: 18px; }
+  .card h2 { margin: 0 0 6px; font-size: 22px; } .card p { margin: 0 0 14px; color: #c9c3d4; line-height: 1.45; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  code { background: #0d0b14; border: 1px solid #2c2738; border-radius: 8px; padding: 8px 10px; font-size: 14px; flex: 1; min-width: 240px; overflow-wrap: anywhere; }
+  button, a.btn { background: #ff5c8a; color: #fff; border: 0; border-radius: 10px; padding: 9px 14px; font-weight: 700; font-size: 14px; cursor: pointer; text-decoration: none; }
+  a.btn.alt { background: #2c2738; }
+  .note { color: #8f899c; font-size: 13px; margin-top: 26px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎮 MiniGames</h1>
+  <p class="lead">Interactive TikTok LIVE screens by Now You Know Animations. Each game is its own link, so different accounts can use different games at the same time.</p>
+
+  <div class="card">
+    <h2>🏙️ Build Our City</h2>
+    <p>Viewers comment HOUSE to get their own house, followers get golden houses, gifts build towers, likes build parks and shops.</p>
+    <div class="row"><code id="city"></code><button data-copy="city">Copy link</button><a class="btn alt" id="cityDemo" target="_blank">Try demo</a></div>
+  </div>
+
+  <div class="card">
+    <h2>👻 Escape the Haunted Hallway</h2>
+    <p>First-person 10 km run. Comments make you run faster, gifts send famous monsters that knock you back, random events every 5 minutes.</p>
+    <div class="row"><code id="hall"></code><button data-copy="hall">Copy link</button><a class="btn alt" id="hallDemo" target="_blank">Try demo</a></div>
+  </div>
+
+  <p class="note">In TikTok LIVE Studio: Add source → Link → paste → Custom resolution 1080 × 1920 → Always keep active.<br>
+  Each streamer needs the TikFinity desktop app open on their own computer, connected to their own account.<br>
+  For another account's ! commands, add <b>?host=theirusername</b> to the end of the link.</p>
+</main>
+<script>
+  const base = location.href.replace(/minigames\/?(index\.html)?(\?.*)?$/, '');
+  const links = { city: base, hall: base + 'hallway/' };
+  for (const k in links) document.getElementById(k).textContent = links[k];
+  document.getElementById('cityDemo').href = links.city + '?demo=1';
+  document.getElementById('hallDemo').href = links.hall + '?demo=1';
+  document.querySelectorAll('button[data-copy]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(links[b.dataset.copy]); b.textContent = 'Copied!'; setTimeout(() => b.textContent = 'Copy link', 1500); } catch (e) { b.textContent = 'Select & copy'; } });
+</script>
+</body>
+</html>
