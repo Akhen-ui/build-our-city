@@ -25,7 +25,7 @@
      Slimy Floor (−25% speed), Whispering Fog, Adrenaline Rush (+30% speed).
    - Up to 12 newest commenters run ahead as tiny figures with candles that light up the hallway.
    - HOST COMMANDS (@nowyouknowanimated, @khen_mo, or ?host=a,b): !reset !event !blackout !bloodmoon !slime !fog !rush !light !path
-   URL options: ?demo=1 ?reset=1 ?sound=0 ?voice=0 ?vol=0.45 ?rate=0.9 ?fps=30 ?debug=1 ?giftmenu=0 ?goal=10 ?every=300
+   URL options: ?demo=1 ?reset=1 ?sound=0 ?voice=0 ?vol=0.45 ?rate=0.9 ?fps=30 ?debug=1 ?giftmenu=1 ?goal=10 ?every=300
    Test keys (click first): C comment · A/D vote L/R · L 20 likes · 1-6 gifts · F follow · V voice
    ========================================================================== */
 const W = 1080, H = 1920, C = document.getElementById('c'), X = C.getContext('2d');
@@ -63,7 +63,7 @@ const GIFT_MENU = [
   { key: 'hand heart',   name: 'Hand Heart',   coins: 100, fx: 'hat',    push: 4000, label: 'The Hat Man',       back: '−4 km' },
   { key: 'corgi',        name: 'Corgi',        coins: 299, fx: 'reaper', push: 1e9,  label: 'Grim Reaper',       back: 'back to 0' }
 ];
-const SHOW_GIFTS = Q.get('giftmenu') !== '0';
+const SHOW_GIFTS = Q.get('giftmenu') === '1';   // gift list is shown by TikFinity; ?giftmenu=1 brings it back
 function giftFor(name, each) { const n = String(name || '').toLowerCase().trim().replace(/\bdonut\b/, 'doughnut').replace(/s$/, ''); return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => each >= g.coins) || GIFT_MENU[0]; }
 /* ---------------- sound effects (all made in code) ---------------- */
 let AC = null, master = null, drone = null, heartT = 0;
