@@ -32,6 +32,7 @@
    URL options: ?demo=1 fake viewers   ?reset=1 new city   ?sound=0 no blips   ?voice=0 no voice
                 ?voicename=Andrew  ?rate=0.95  ?vol=0.45 (voice loudness)  ?nuke=0  ?fps=60 (default 30, easier on laptops)
                 ?blocks=5 bigger city (225 plots)   ?debug=1 connection status   ?ws=ws://host:port
+   HOST COMMANDS (type in your own LIVE chat): !reset  !nuke  !night  !day  !rain  !snow  !storm  !sun  !wind
    Test keys (click the page first): H house · C comment · L likes · F follow · S share
                 1-6 the six menu gifts · X nuke · V voice test · R/N/U/T/W rain/snow/sun/storm/wind · K night/day
    ========================================================================== */
@@ -369,8 +370,17 @@ function setWeather(type, by) {
   if (weather.type !== type) { weather.type = type; weather.k = Math.max(weather.k, 0.45); S.weather = type; dirty = true; toast(`${WEATHER[type].icon} ${WEATHER[type].label}${by ? ' — by @' + by : ''}`, '#bfe8ff'); beep(880, 0.08); }
   else weather.k = clamp(weather.k + 0.08);
 }
+const HOST = String(Q.get('host') || 'nowyouknowanimated').toLowerCase();   // only this account can use ! commands
+function hostCommand(t) {
+  const c = t.toLowerCase().replace(/^!\s*/, '').trim().split(/\s+/)[0];
+  if (c === 'reset') { resetAt = 0; nuke = null; wipeCity(); toast(`🏗️ New city! Welcome to City #${S.town}`, YEL); say('Brand new city! Comment house to move in.'); chord([523, 659, 784, 1047]); }
+  else if (c === 'nuke') { if (!nuke) startNuke(null, ''); }
+  else if (['night', 'day', 'rain', 'snow', 'storm', 'sun', 'wind'].includes(c)) setWeather(c, null);
+  else if (c === 'full') complete();
+}
 function onComment(u, text) {
-  text = String(text || ''); const p = person(u), wantsHouse = /\bhouses?\b/i.test(text);
+  text = String(text || '');
+  if (String(u.id).toLowerCase() === HOST && /^\s*!/.test(text)) return hostCommand(text); const p = person(u), wantsHouse = /\bhouses?\b/i.test(text);
   if (p.isNew) { p.isNew = false; if (VOICE_ON && !wantsHouse) vq.greet.push(sayName(p)); }
   lastCommenter = p.name; p.bubble = text.replace(/\s+/g, ' ').slice(0, 40); p.bubbleT = T; p.jump = T;
   if (wantsHouse) {
