@@ -214,6 +214,7 @@ function onComment(u, text) {
   text = String(text || '').trim(); if (HOSTS.includes(String(u.id).toLowerCase()) && /^!/.test(text)) return hostCommand(text);
   const p = person(u); p.bubble = text.slice(0, 32); p.bubbleT = T;
   if (vote) { const t = text.toLowerCase(); if (/^(l|left|1)\b/.test(t)) vote.v.set(p.id, 'L'); else if (/^(r|right|2)\b/.test(t)) vote.v.set(p.id, 'R'); }
+  if (/\brun\b/i.test(text)) { boostEnd2 = T + 5; p.bubble = '🏃 RUN!'; }   // "RUN" = 2x speed for 5 s
   if (T - p.last < 3) return;                                   // each person counts once every 3 seconds
   p.last = T; countLog.push(T); S.brave[p.id] = { n: p.name, c: (S.brave[p.id] ? S.brave[p.id].c : 0) + 1 };
   recent = recent.filter(r => r !== p.id); recent.unshift(p.id); if (recent.length > 12) recent.length = 12;
@@ -229,7 +230,7 @@ function onGift(u, gift, coins, count = 1) {
   toast(`${{ lady: '👻', slit: '😷', mary: '🪞', moth: '🦋', hat: '🎩', reaper: '💀' }[G.fx]} @${p.name} sent ${gift}${count > 1 ? ' x' + count : ''} → ${G.back}${reps > 1 ? ' x' + reps : ''}`, '#ffb0b0');
   say(`${sn} sent ${gift === 'Hand Heart' ? 'a Hand Heart' : 'the ' + gift}. ${{ lady: 'Do you see her?', slit: 'She wants to ask you something.', mary: 'Do not look in the mirror.', moth: 'Something is on the ceiling.', hat: 'The Hat Man is here.', reaper: 'Death is here. Back to the start.' }[G.fx]}`);
 }
-function onFollow(u) { const p = person(u); p.gold = true; recent = [p.id, ...recent.filter(r => r !== p.id)].slice(0, 6); toast(`🏮 @${p.name} followed → golden lantern`, '#ffe08a'); SFX.chime(); if (VOICE_ON) vq.follow.push(sayName(p)); }
+function onFollow(u) { const p = person(u); p.gold = true; boostEnd3 = T + 5; recent = [p.id, ...recent.filter(r => r !== p.id)].slice(0, 6); toast(`🏮 @${p.name} followed → 3x speed! 🏮`, '#ffe08a'); SFX.chime(); if (VOICE_ON) vq.follow.push(sayName(p)); }
 function onShare(u) { const p = person(u); toast(`🔁 @${p.name} shared the run`, '#c8f0ff'); light = Math.min(100, light + 10); impulse = Math.min(3, impulse + 1); }
 const HOSTS = String(Q.get('host') || 'nowyouknowanimated,khen_mo').toLowerCase().split(',').map(x => x.trim().replace(/^@/, ''));
 function hostCommand(t) { const c = t.toLowerCase().replace(/^!\s*/, '').split(/\s+/)[0];
@@ -491,8 +492,8 @@ function hud() {
   X.restore();
   // big comment banner
   const pulse = 1 + 0.035 * Math.sin(T * 5); X.save(); X.translate(540, 520); X.scale(pulse, pulse); X.shadowColor = 'rgba(255,59,78,0.8)'; X.shadowBlur = 34; X.fillStyle = '#b3122a'; rr(-500, -58, 1000, 116, 40); X.fill(); X.shadowBlur = 0; X.strokeStyle = '#ffd0d0'; X.lineWidth = 4; X.stroke();
-  X.textAlign = 'center'; X.textBaseline = 'middle'; X.font = `900 58px ${FONT}`; X.lineWidth = 9; X.strokeStyle = '#000'; X.strokeText('💬 COMMENT TO KEEP RUNNING', 0, -12, 960); X.fillStyle = '#fff'; X.fillText('💬 COMMENT TO KEEP RUNNING', 0, -12, 960);
-  X.font = `800 29px ${FONT}`; X.fillStyle = '#ffe2c4'; X.fillText(vote ? 'Two paths! Comment  L  or  R' : 'more chat = faster · gifts scare you back', 0, 36, 940); X.restore(); X.textBaseline = 'alphabetic';
+  X.textAlign = 'center'; X.textBaseline = 'middle'; X.font = `900 58px ${FONT}`; X.lineWidth = 9; X.strokeStyle = '#000'; X.strokeText('💬 COMMENT "RUN" 🏃', 0, -12, 960); X.fillStyle = '#fff'; X.fillText('💬 COMMENT "RUN" 🏃', 0, -12, 960);
+  X.font = `800 29px ${FONT}`; X.fillStyle = '#ffe2c4'; X.fillText(vote ? 'Two paths! Comment  L  or  R' : 'RUN = 2x speed · follow = 3x speed · gifts scare you back', 0, 36, 940); X.restore(); X.textBaseline = 'alphabetic';
   // bravest (left)
   const top3 = Object.values(S.gifters).sort((a, b) => b.c - a.c).slice(0, 3);
   if (!finished) {
@@ -530,7 +531,7 @@ addEventListener('keydown', (e) => { const k = e.key.toLowerCase(), m = { c: 'ch
 /* ---------------- main loop ---------------- */
 let last = performance.now(), fpsShown = 0, fpsCount = 0, fpsT = 0;
 // the knockback happens right after the monster disappears (so its text never covers the monster)
-let pruneT = 0;
+let pruneT = 0, boostEnd2 = -9, boostEnd3 = -9;
 function prunePeople() {   // people leave 60 s after their last comment, like or gift
   if (T - pruneT < 1) return; pruneT = T; for (const [id, q] of people) if (T - q.seen > 60) people.delete(id);
 }
@@ -541,6 +542,7 @@ function frame(now) {
   // speed: a normal runner's pace, faster when the chat cheers, slower in the dark
   impulse = Math.max(0, impulse - dt * 0.6); const cpm = cpmNow();
   let mult = 1 + Math.min(0.6, cpm * 0.006 + impulse * 0.06); if (light < 15) mult *= 0.75; if (evOn('slime')) mult *= 0.75; if (evOn('rush')) mult *= 1.3; if (evOn('blackout')) mult *= 0.8;
+  if (T < boostEnd3) mult *= 3; else if (T < boostEnd2) mult *= 2;   // follow = 3x, comment RUN = 2x (5 s each)
   let target = mult; if ((scare && scare.push) || knock || blackout || finished) target = 0;   // the likes cat only startles him
   speed += (target - speed) * Math.min(1, dt * 2.5);
   if (!finished && !blackout) { S.dist = Math.min(GOAL, S.dist + speed * BASE * dt); S.runT += dt; }
