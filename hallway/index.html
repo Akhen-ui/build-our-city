@@ -284,9 +284,9 @@ const VPX = 540, VPY = 1010, F = 720, HW = 2.1, FY = -1.45, CY = 1.65, SEG = 2.2
 let bobX = 0, bobY = 0, stepPh = 0;
 function P(x, y, z) { const dz = Math.max(0.3, z - camZ), s = F / dz; return [VPX + x * s + bobX, VPY - y * s + bobY, s, dz]; }
 function quad(a, b, c, d, fill) { X.beginPath(); X.moveTo(a[0], a[1]); X.lineTo(b[0], b[1]); X.lineTo(c[0], c[1]); X.lineTo(d[0], d[1]); X.closePath(); X.fillStyle = fill; X.fill(); }
-const fogK = (dz) => clamp(1 - dz / (evOn('fog') ? 9 : 22)) ** 1.6;
+const fogK = (dz) => clamp(1 - dz / (evOn('fog') ? 10 : 27)) ** 1.6;
 const lit = (hex, k) => shade(hex, 0.12 + 0.88 * k);
-function lightOn(k) { if (blackout || evOn('blackout')) return false; const h = hash('L' + k) % 5; if (h === 0) return Math.sin(T * 13 + k) > 0.4 || Math.sin(T * 3.1 + k) > 0.8; return h === 1; }   // most lights are dead
+function lightOn(k) { if (blackout || evOn('blackout')) return false; const h = hash('L' + k) % 5; if (h === 0) return Math.sin(T * 13 + k) > 0.4 || Math.sin(T * 3.1 + k) > 0.8; return h === 1 || h === 2; }   // many lights are dead
 function drawDoor(side, z0, z1, k, opts = {}) {
   const x = side * HW * 0.995, a = P(x, FY, z0), b = P(x, FY, z1), c = P(x, FY + 2.35, z1), d = P(x, FY + 2.35, z0), f = fogK((a[3] + b[3]) / 2);
   quad(a, b, c, d, lit(opts.color || '#4a2f22', f));
@@ -309,7 +309,7 @@ function scene(glows) {
   for (let k = k0 + K; k >= k0; k--) {
     const z0 = k * SEG, z1 = z0 + SEG, a = P(-HW, FY, z0), b = P(HW, FY, z0), c = P(HW, FY, z1), d = P(-HW, FY, z1), f = fogK(a[3]), f1 = fogK(d[3]);
     if (d[3] < 0.31 && a[3] < 0.31) continue;
-    const on = lightOn(k), base = on ? 1 : 0.35;
+    const on = lightOn(k), base = on ? 1 : 0.5;
     quad(d, c, b, a, lit(k % 2 ? '#2a2622' : '#24201d', f * base));                                  // floor
     quad(P(-HW, CY, z1), P(HW, CY, z1), P(HW, CY, z0), P(-HW, CY, z0), lit('#2b2b30', f * base * 0.8));  // ceiling
     quad(P(-HW, FY, z1), P(-HW, FY, z0), P(-HW, CY, z0), P(-HW, CY, z1), lit('#4a4038', f * base * 0.9)); // left wall
@@ -465,8 +465,8 @@ function drawWalkers(glows) {   // the 6 newest commenters run ahead of him with
   return items;
 }
 function darkness(glows) {
-  const k = (blackout || evOn('blackout')) ? 0 : light / 100, r0 = 40 + 230 * k, r1 = r0 + 330 + 220 * k, cx = VPX + bobX * 2, cy = 1150 + bobY;
-  const g = X.createRadialGradient(cx, cy, r0, cx, cy, r1); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${evOn('blackout') ? 0.99 : 0.965})`); X.fillStyle = g; X.fillRect(0, 0, W, H);
+  const k = (blackout || evOn('blackout')) ? 0 : light / 100, r0 = 150 + 250 * k, r1 = r0 + 480 + 240 * k, cx = VPX + bobX * 2, cy = 1150 + bobY;
+  const g = X.createRadialGradient(cx, cy, r0, cx, cy, r1); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${evOn('blackout') ? 0.96 : 0.74})`); X.fillStyle = g; X.fillRect(0, 0, W, H);
   { X.save(); X.globalCompositeOperation = 'lighter'; for (const [x, y, r, a] of glows) { if (r < 3) continue; const gg = X.createRadialGradient(x, y, 0, x, y, r); gg.addColorStop(0, `rgba(255,170,80,${a * 0.55})`); gg.addColorStop(1, 'rgba(255,170,80,0)'); X.fillStyle = gg; X.fillRect(x - r, y - r, r * 2, r * 2); } X.restore(); }
   const fear = clamp((25 - light) / 25); if (fear > 0 && !scare && !blackout) { const e = P(0.1 * Math.sin(T * 0.7), 0.55, camZ + 15 - fear * 8), es = e[2]; X.save(); X.globalAlpha = fear * (0.7 + 0.3 * Math.sin(T * 2)); X.fillStyle = '#ff2a2a'; X.shadowColor = '#ff0000'; X.shadowBlur = 25; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(e[0] + d * es * 0.09, e[1], es * 0.035, es * 0.018, 0, 0, 7); X.fill(); } X.restore(); }
 }
