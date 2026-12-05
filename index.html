@@ -85,7 +85,8 @@ const GIFT_MENU = [
   { key: 'hand heart',   name: 'Hand Heart',   coins: 100, build: 'heart', label: 'Skyscraper' },
   { key: 'corgi',        name: 'Corgi',        coins: 299, nuke: true,     label: 'NUKE' }
 ];
-const MENU = [{ key: 'chat', label: 'Free House', sub: 'comment HOUSE' }, { key: 'follow', label: 'Gold House', sub: 'Follow' }, ...GIFT_MENU.map(g => Object.assign(g, { sub: g.name }))];
+const SHOW_GIFTS = Q.get('giftmenu') !== '0';   // ?giftmenu=0 hides the gift rows (when TikFinity's Interaction Slider shows them instead)
+const MENU_ALL = [{ key: 'chat', label: 'Free House', sub: 'comment HOUSE' }, { key: 'follow', label: 'Gold House', sub: 'Follow' }, ...GIFT_MENU.map(g => Object.assign(g, { sub: g.name }))], MENU = SHOW_GIFTS ? MENU_ALL : MENU_ALL.slice(0, 2);
 function giftFor(name, each) {
   const n = String(name || '').toLowerCase().trim().replace(/\bdonut\b/, 'doughnut').replace(/s$/, '');
   return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => each >= g.coins) || GIFT_MENU[0];
@@ -375,7 +376,9 @@ function hostCommand(t) {
   const c = t.toLowerCase().replace(/^!\s*/, '').trim().split(/\s+/)[0];
   if (c === 'reset') { resetAt = 0; nuke = null; wipeCity(); toast(`🏗️ New city! Welcome to City #${S.town}`, YEL); say('Brand new city! Comment house to move in.'); chord([523, 659, 784, 1047]); }
   else if (c === 'nuke') { if (!nuke) startNuke(null, ''); }
-  else if (['night', 'day', 'rain', 'snow', 'storm', 'sun', 'wind'].includes(c)) setWeather(c, null);
+  else if (c === 'day') { setWeather('day', null); setWeather('sun', null); }   // !day = daytime + clear sky
+  else if (c === 'clear') setWeather('sun', null);
+  else if (['night', 'rain', 'snow', 'storm', 'sun', 'wind'].includes(c)) setWeather(c, null);
   else if (c === 'full') complete();
 }
 function onComment(u, text) {
@@ -411,7 +414,7 @@ function onGift(u, gift, coins, count = 1) {
   else { chord([659, 880, 1175]); say(`Thank you, ${sn}, for ${thing}! ${type === 'tower' ? 'A brand new clock tower!' : 'Look at that donut tower!'}`); }
 }
 function onFollow(u) {
-  const p = person(u); p.isNew = false; p.heart = T; p.jump = T; S.followers[p.id] = 1; dirty = true; MENU[1].flash = T;
+  const p = person(u); p.isNew = false; p.heart = T; p.jump = T; S.followers[p.id] = 1; dirty = true; MENU_ALL[1].flash = T;
   let i = houseOf(p);
   if (i < 0) i = claimHouse(p, true); else { const b = S.plots[i]; b.floors = Math.min(MAXF, b.floors + 1); b.t = T; pops.push({ i, t: T }); }
   if (i >= 0) { S.plots[i].star = true; focusOn(i, `⭐ ${p.name}'s golden house`); }
