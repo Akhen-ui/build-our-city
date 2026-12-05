@@ -32,7 +32,7 @@
    URL options: ?demo=1 fake viewers   ?reset=1 new city   ?sound=0 no blips   ?voice=0 no voice
                 ?voicename=Andrew  ?rate=0.95  ?vol=0.45 (voice loudness)  ?nuke=0  ?fps=60 (default 30, easier on laptops)
                 ?blocks=5 bigger city (225 plots)   ?debug=1 connection status   ?ws=ws://host:port
-   HOST COMMANDS (type in your own LIVE chat): !reset  !nuke  !night  !day  !rain  !snow  !storm  !sun  !wind
+   HOST COMMANDS (from @nowyouknowanimated or @khen_mo, or ?host=name1,name2): !reset  !nuke  !night  !day  !rain  !snow  !storm  !sun  !wind
    Test keys (click the page first): H house · C comment · L likes · F follow · S share
                 1-6 the six menu gifts · X nuke · V voice test · R/N/U/T/W rain/snow/sun/storm/wind · K night/day
    ========================================================================== */
@@ -370,7 +370,7 @@ function setWeather(type, by) {
   if (weather.type !== type) { weather.type = type; weather.k = Math.max(weather.k, 0.45); S.weather = type; dirty = true; toast(`${WEATHER[type].icon} ${WEATHER[type].label}${by ? ' — by @' + by : ''}`, '#bfe8ff'); beep(880, 0.08); }
   else weather.k = clamp(weather.k + 0.08);
 }
-const HOST = String(Q.get('host') || 'nowyouknowanimated').toLowerCase();   // only this account can use ! commands
+const HOSTS = String(Q.get('host') || 'nowyouknowanimated,khen_mo').toLowerCase().split(',').map(x => x.trim().replace(/^@/, ''));   // only these accounts can use ! commands
 function hostCommand(t) {
   const c = t.toLowerCase().replace(/^!\s*/, '').trim().split(/\s+/)[0];
   if (c === 'reset') { resetAt = 0; nuke = null; wipeCity(); toast(`🏗️ New city! Welcome to City #${S.town}`, YEL); say('Brand new city! Comment house to move in.'); chord([523, 659, 784, 1047]); }
@@ -380,7 +380,7 @@ function hostCommand(t) {
 }
 function onComment(u, text) {
   text = String(text || '');
-  if (String(u.id).toLowerCase() === HOST && /^\s*!/.test(text)) return hostCommand(text); const p = person(u), wantsHouse = /\bhouses?\b/i.test(text);
+  if (HOSTS.includes(String(u.id).toLowerCase()) && /^\s*!/.test(text)) return hostCommand(text); const p = person(u), wantsHouse = /\bhouses?\b/i.test(text);
   if (p.isNew) { p.isNew = false; if (VOICE_ON && !wantsHouse) vq.greet.push(sayName(p)); }
   lastCommenter = p.name; p.bubble = text.replace(/\s+/g, ' ').slice(0, 40); p.bubbleT = T; p.jump = T;
   if (wantsHouse) {
@@ -631,6 +631,27 @@ function giftIcon(k, x, y) {
     X.fillStyle = INK; for (const d of [-1, 1]) { X.beginPath(); X.arc(d * 6, -2, 2.4, 0, 7); X.fill(); } X.beginPath(); X.ellipse(0, 4, 3, 2.2, 0, 0, 7); X.fill(); }
   X.restore();
 }
+function houseBanner() {   // big, pulsing "COMMENT HOUSE" so new viewers see it right away
+  const pulse = 1 + 0.04 * Math.sin(T * 5), glow = 0.5 + 0.5 * Math.sin(T * 5);
+  X.save(); X.translate(540, 462); X.scale(pulse, pulse);
+  X.shadowColor = `rgba(255,92,138,${0.6 + 0.4 * glow})`; X.shadowBlur = 30;
+  X.fillStyle = PINK; rr(X, -440, -36, 880, 72, 36); X.fill(); X.shadowBlur = 0;
+  X.strokeStyle = '#ffffff'; X.lineWidth = 4; X.stroke();
+  X.font = `900 38px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle'; X.fillStyle = '#ffffff';
+  X.fillText('💬 Comment HOUSE → get your own house! 🏠', 0, 2, 850);
+  X.restore(); X.textBaseline = 'alphabetic';
+  // every 30 seconds, a giant reminder pops up over the city for 4 seconds
+  const cyc = T % 30, a = cyc < 4 && !nuke ? clamp(Math.min(cyc / 0.35, (4 - cyc) / 0.35)) : 0;
+  if (a > 0) {
+    const bounce = 1 + 0.08 * Math.sin(cyc * 9) * (1 - cyc / 4);
+    X.save(); X.globalAlpha = a; X.translate(540, 1120); X.scale(bounce, bounce); X.textAlign = 'center'; X.lineJoin = 'round';
+    X.fillStyle = 'rgba(14,16,26,0.82)'; rr(X, -470, -150, 940, 290, 50); X.fill(); X.strokeStyle = YEL; X.lineWidth = 8; X.stroke();
+    X.font = `900 54px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText('Want your own house?', 0, -66);
+    X.font = `900 110px ${FONT}`; X.lineWidth = 14; X.strokeStyle = INK; X.strokeText('COMMENT', 0, 40); X.fillStyle = YEL; X.fillText('COMMENT', 0, 40);
+    X.font = `900 70px ${FONT}`; X.fillStyle = PINK; X.strokeText('"HOUSE" 🏠', 0, 118); X.fillText('"HOUSE" 🏠', 0, 118);
+    X.restore();
+  }
+}
 function hud() {
   const g = X.createLinearGradient(0, 0, 0, 560); g.addColorStop(0, 'rgba(6,8,16,0.95)'); g.addColorStop(0.72, 'rgba(6,8,16,0.65)'); g.addColorStop(1, 'rgba(6,8,16,0)'); X.fillStyle = g; X.fillRect(0, 0, W, 560);
   X.save(); X.textAlign = 'center'; X.lineJoin = 'round';
@@ -644,13 +665,13 @@ function hud() {
   const nextT = LIKE_BUILDS[S.likeBuilt % LIKE_BUILDS.length], k = resetAt ? 1 : clamp(S.likePts / needFor(S.likeBuilt));
   X.fillStyle = 'rgba(20,24,38,0.85)'; rr(X, 120, 360, 840, 48, 24); X.fill(); const gr = X.createLinearGradient(120, 0, 960, 0); gr.addColorStop(0, TEAL); gr.addColorStop(1, YEL); X.fillStyle = gr; rr(X, 126, 366, Math.max(36, 828 * k), 36, 18); X.fill();
   X.font = `800 25px ${FONT}`; X.lineWidth = 6; X.strokeStyle = INK; X.fillStyle = '#ffffff'; const lb = resetAt ? 'City full! New city coming… 🎉' : `Likes build next: ${BUILD[nextT][0]} ${BUILD[nextT][1]}  ${Math.floor(k * 100)}%`; X.strokeText(lb, 540, 393); X.fillText(lb, 540, 393);
-  X.font = `800 25px ${FONT}`; X.fillStyle = YEL; const hint = 'Comment HOUSE for your own house (1 each) · rain / snow / storm / night'; X.strokeText(hint, 540, 448, 1000); X.fillText(hint, 540, 448, 1000);
   X.restore();
+  houseBanner();
   if (!(nuke && T - nuke.t < 3)) {
     toasts.forEach((t, i) => { const a = T - t.t; if (a > 6) return; X.save(); X.globalAlpha = clamp((6 - a) / 0.5) * clamp(a / 0.2); X.font = `800 24px ${FONT}`; X.textAlign = 'left'; const w = Math.min(640, X.measureText(t.text).width + 34);
-      X.fillStyle = 'rgba(14,16,26,0.86)'; rr(X, 24, 486 + i * 50, w, 42, 21); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 41, 515 + i * 50, 606); X.restore(); });
+      X.fillStyle = 'rgba(14,16,26,0.86)'; rr(X, 24, 522 + i * 50, w, 42, 21); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 41, 551 + i * 50, 606); X.restore(); });
     // the menu card (right side)
-    const x = 702, y = 480, w = 352, rh = 50, h = MENU.length * rh + 16;
+    const x = 702, y = 522, w = 352, rh = 48, h = MENU.length * rh + 16;
     X.save(); X.fillStyle = 'rgba(22,18,30,0.92)'; rr(X, x, y, w, h, 26); X.fill();
     MENU.forEach((g2, i) => { const cy = y + 8 + i * rh + rh / 2, fl = clamp(1 - (T - (g2.flash || -99)) / 1.2);
       if (fl > 0) { X.fillStyle = `rgba(255,216,74,${0.35 * fl})`; rr(X, x + 8, cy - rh / 2 + 3, w - 16, rh - 6, 16); X.fill(); }
