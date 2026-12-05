@@ -71,7 +71,7 @@ const used = () => Object.keys(S.plots).length;
 const BUILD = { house: ['🏠', 'house', 'houses'], watch: ['🏰', 'watchtower', 'watchtowers'], tower: ['🕰️', 'clock tower', 'clock towers'], donut: ['🍩', 'donut tower', 'donut towers'],
   heart: ['💖', 'heart skyscraper', 'heart skyscrapers'], park: ['🌳', 'park', 'parks'], shop: ['🏪', 'shop', 'shops'], office: ['🏢', 'office tower', 'office towers'], fountain: ['⛲', 'fountain plaza', 'plazas'] };
 const LIKE_BUILDS = ['park', 'shop', 'office', 'fountain', 'shop', 'park', 'office', 'shop'];
-const needFor = (n) => 80 + n * 30;                     // likes needed for the n-th like-building (1 like = 1 point, 1 comment = 3)
+const needFor = (n) => 300 + n * 100;                     // likes needed for the n-th like-building (1 like = 1 point, 1 comment = 3)
 const SHOP_KINDS = ['Bakery', 'Cafe', 'Arcade', 'Flowers', 'Books', 'Pizza', 'Toys', 'Ice Cream', 'Records', 'Gym', 'Noodles', 'Games'];
 const HOUSE_COLS = ['#d98a76', '#7a9ad8', '#d8b46a', '#86bf86', '#a98ad8', '#d88ab0', '#9aa4b0', '#c9a27a'];
 
