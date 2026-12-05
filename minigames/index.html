@@ -41,7 +41,7 @@
 </main>
 <script>
   const base = location.href.replace(/minigames\/?(index\.html)?(\?.*)?$/, '');
-  const links = { city: base, hall: base + 'hallway/' };
+  const links = { city: base + 'city/', hall: base + 'hallway/' };
   for (const k in links) document.getElementById(k).textContent = links[k];
   document.getElementById('cityDemo').href = links.city + '?demo=1';
   document.getElementById('hallDemo').href = links.hall + '?demo=1';
