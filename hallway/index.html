@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Haunted Hallway — LIVE</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { height: 100vh; aspect-ratio: 9 / 16; max-width: 100vw; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+/* ============================================================================
+   ESCAPE THE HAUNTED HALLWAY — interactive TikTok LIVE screen (Now You Know Animations)
+   First person: you run down a dark haunted hallway. 10 km to the exit. Spooky, not gory.
+   - Base speed = an average runner (6:22 per km ≈ 9.4 km/h). ANY comment cheers you on = faster (once per person every 3 s).
+   - Every 2 minutes: comment L or R to pick a path (shortcut +300 m or dead end −150 m).
+   - LIKES keep the flashlight on. (Secret: every 100 likes a black cat jumps out. Never shown on screen.)
+   - GIFTS = famous legends jump out and knock you back: Rose = Pale Lady −300 m, Finger Heart = Slit-Mouthed Woman −600 m,
+     Rosa = Bloody Mary −1 km, Doughnut = Mothman −2 km, Hand Heart = the Hat Man −4 km, Corgi = Grim Reaper, back to 0.
+   - RANDOM EVENT every 5 minutes, even with nobody interacting: Blood Moon (gifts knock back 2x), Blackout,
+     Slimy Floor (−25% speed), Whispering Fog, Adrenaline Rush (+30% speed).
+   - Up to 12 newest commenters run ahead as tiny figures with candles that light up the hallway.
+   - HOST COMMANDS (@nowyouknowanimated, @khen_mo, or ?host=a,b): !reset !event !blackout !bloodmoon !slime !fog !rush !light !path
+   URL options: ?demo=1 ?reset=1 ?sound=0 ?voice=0 ?vol=0.45 ?rate=0.9 ?fps=30 ?debug=1 ?giftmenu=0 ?goal=10 ?every=300
+   Test keys (click first): C comment · A/D vote L/R · L 20 likes · 1-6 gifts · F follow · V voice
+   ========================================================================== */
+const W = 1080, H = 1920, C = document.getElementById('c'), X = C.getContext('2d');
+const Q = new URLSearchParams(location.search);
+const DEMO = Q.get('demo') === '1', DEBUG = Q.get('debug') === '1' || DEMO, SOUND = Q.get('sound') !== '0';
+const WS_URL = Q.get('ws') || 'ws://localhost:21213/', FPS = Math.max(15, Math.min(60, Number(Q.get('fps') || 30)));
+const INK = '#0a0710', RED = '#ff3b4e', PALE = '#e8e2d0', GOLD = '#ffc83a', CANDLE = '#ffb347';
+const FONT = '"Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif', SERIF = 'Georgia, "Times New Roman", serif';
+const rnd = (a, b) => a + Math.random() * (b - a), clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), ease = (t) => t * t * (3 - 2 * t);
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+let T = 0;
+function hash(s) { s = String(s); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function rr(x, y, w, h, r) { X.beginPath(); X.moveTo(x + r, y); X.arcTo(x + w, y, x + w, y + h, r); X.arcTo(x + w, y + h, x, y + h, r); X.arcTo(x, y + h, x, y, r); X.arcTo(x, y, x + w, y, r); X.closePath(); }
+function shade(hex, k) { const n = parseInt(hex.slice(1), 16), f = (v) => Math.max(0, Math.min(255, Math.round(v * k))); return `rgb(${f(n >> 16 & 255)},${f(n >> 8 & 255)},${f(n & 255)})`; }
+
+/* ---------------- the run ---------------- */
+const GOAL = Math.max(1, Number(Q.get('goal') || 10)) * 1000;   // metres to the exit
+const BASE = 1000 / (6 * 60 + 22);                                // average runner: 6:22 per km = 2.62 m/s = 9.4 km/h
+const fmtKm = (m) => (m / 1000).toFixed(2) + ' km';
+const fmtT = (s) => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+
+/* ---------------- save / load ---------------- */
+const SAVE_KEY = 'nyk-hallway-run-v2';
+let S = { dist: 0, best: 0, bestTime: 0, run: 1, runT: 0, brave: {}, gifters: {} };
+try { if (Q.get('reset') === '1') localStorage.removeItem(SAVE_KEY); const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (s) S = Object.assign(S, s); } catch (e) {}
+let dirty = false; const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} dirty = false; };
+setInterval(() => { dirty = true; save(); }, 3000);
+
+/* ---------------- gift menu: every gift scares him and knocks him back ---------------- */
+const GIFT_MENU = [
+  { key: 'rose',         name: 'Rose',         coins: 1,   fx: 'lady',   push: 300,  label: 'The Pale Lady',     back: '−300 m' },
+  { key: 'finger heart', name: 'Finger Heart', coins: 5,   fx: 'slit',   push: 600,  label: 'Slit-Mouth Woman',  back: '−600 m' },
+  { key: 'rosa',         name: 'Rosa',         coins: 10,  fx: 'mary',   push: 1000, label: 'Bloody Mary',       back: '−1 km' },
+  { key: 'doughnut',     name: 'Doughnut',     coins: 30,  fx: 'moth',   push: 2000, label: 'Mothman',           back: '−2 km' },
+  { key: 'hand heart',   name: 'Hand Heart',   coins: 100, fx: 'hat',    push: 4000, label: 'The Hat Man',       back: '−4 km' },
+  { key: 'corgi',        name: 'Corgi',        coins: 299, fx: 'reaper', push: 1e9,  label: 'Grim Reaper',       back: 'back to 0' }
+];
+const SHOW_GIFTS = Q.get('giftmenu') !== '0';
+function giftFor(name, each) { const n = String(name || '').toLowerCase().trim().replace(/\bdonut\b/, 'doughnut').replace(/s$/, ''); return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => each >= g.coins) || GIFT_MENU[0]; }
+/* ---------------- sound (all made in code, no music files) ---------------- */
+let AC = null, master = null, drone = null, heartT = 0;
+function ac() { if (!SOUND) return null; try { if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); master = AC.createGain(); master.gain.value = 0.7; master.connect(AC.destination); } return AC; } catch (e) { return null; } }
+function tone(f, d = 0.2, type = 'sine', g = 0.05, slide = 0, delay = 0) { const a = ac(); if (!a) return; const t0 = a.currentTime + delay, o = a.createOscillator(), v = a.createGain(); o.type = type; o.frequency.setValueAtTime(f, t0); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + slide), t0 + d); v.gain.setValueAtTime(g, t0); v.gain.exponentialRampToValueAtTime(0.0001, t0 + d); o.connect(v); v.connect(master); o.start(t0); o.stop(t0 + d + 0.05); }
+function noise(d = 0.4, g = 0.15, f0 = 1200, f1 = 200, type = 'bandpass', delay = 0) { const a = ac(); if (!a) return; const n = Math.floor(a.sampleRate * d), buf = a.createBuffer(1, n, a.sampleRate), ch = buf.getChannelData(0); for (let i = 0; i < n; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const s = a.createBufferSource(), fl = a.createBiquadFilter(), v = a.createGain(), t0 = a.currentTime + delay; s.buffer = buf; fl.type = type; fl.frequency.setValueAtTime(f0, t0); fl.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t0 + d); v.gain.value = g; s.connect(fl); fl.connect(v); v.connect(master); s.start(t0); }
+function startDrone() { const a = ac(); if (!a || drone) return; try { const o1 = a.createOscillator(), o2 = a.createOscillator(), v = a.createGain(); o1.frequency.value = 55; o2.frequency.value = 58.3; o1.type = o2.type = 'sawtooth'; const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 180; v.gain.value = 0.035; o1.connect(lp); o2.connect(lp); lp.connect(v); v.connect(master); o1.start(); o2.start(); drone = v; } catch (e) {} }
+const SFX = {
+  step: () => noise(0.08, 0.05, 400, 120, 'lowpass'),
+  creak: () => { tone(180, 0.9, 'sawtooth', 0.03, -90); tone(240, 0.7, 'square', 0.015, -120, 0.15); },
+  hiss: () => { noise(0.6, 0.25, 3500, 1500, 'highpass'); tone(700, 0.4, 'sawtooth', 0.04, 300); },
+  bang: () => { for (let i = 0; i < 3; i++) { noise(0.15, 0.4, 300, 60, 'lowpass', i * 0.28); tone(70, 0.2, 'sine', 0.2, -30, i * 0.28); } },
+  boo: () => { tone(220, 1.2, 'sine', 0.06, -80); tone(330, 1.2, 'sine', 0.04, -120); },
+  sting: (k = 1) => { [233, 247, 349, 370].forEach((f, i) => tone(f, 1.1 * k, 'sawtooth', 0.05 * k, -40)); noise(0.5 * k, 0.3 * k, 2500, 300); },
+  rattle: () => { for (let i = 0; i < 10; i++) tone(rnd(800, 1400), 0.05, 'square', 0.03, 0, i * 0.07); },
+  heart: () => { tone(60, 0.12, 'sine', 0.18); tone(55, 0.12, 'sine', 0.14, 0, 0.18); },
+  chime: () => [523, 659, 784].forEach((f, i) => tone(f, 0.3, 'triangle', 0.04, 0, i * 0.08)),
+  disco: () => [392, 523, 659, 784, 659, 523].forEach((f, i) => tone(f, 0.18, 'square', 0.025, 0, i * 0.12)),
+  blip: () => tone(880, 0.05, 'sine', 0.02)
+};
+addEventListener('pointerdown', () => { const a = ac(); try { a && a.resume(); } catch (e) {} startDrone(); if (VOICE_ON && needClick) { needClick = false; speechSynthesis.cancel(); speakUntil = 0; } });
+
+/* ---------------- voice ---------------- */
+const VOICE_ON = Q.get('voice') !== '0' && 'speechSynthesis' in window, VOICE_PICK = (Q.get('voicename') || '').toLowerCase(), RATE = Number(Q.get('rate') || 0.9), VOL = clamp(Number(Q.get('vol') || 0.45));
+let voice = null, speakUntil = 0, lastWalkSay = -99, needClick = false; const vq = { say: [], walk: [], follow: [], gift: [] };
+function pickVoice() { const vs = speechSynthesis.getVoices(); if (!vs.length) return; const en = vs.filter(v => /^en([-_]|$)/i.test(v.lang));
+  const tests = [v => /natural/i.test(v.name) && /en-US/i.test(v.lang) && /(andrew|brian|guy|ava|aria)/i.test(v.name), v => /natural/i.test(v.name), v => /google us english/i.test(v.name), v => /(david|zira)/i.test(v.name), () => true];
+  voice = (VOICE_PICK && vs.find(v => v.name.toLowerCase().includes(VOICE_PICK))) || null; for (const t of tests) { if (voice) break; voice = en.find(t) || null; } if (!voice) voice = vs[0]; }
+if (VOICE_ON) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function clean(s) { return String(s || '').normalize('NFKD').replace(/[^\x20-\x7E]/g, '').replace(/[_.\-]+/g, ' ').replace(/([a-z])(\d)/gi, '$1 $2').replace(/(\d)([a-z])/gi, '$1 $2').replace(/[^a-z0-9' ]/gi, ' ').replace(/(.)\1{2,}/gi, '$1$1').replace(/\b\d{4,}\b/g, ' ').replace(/\b[A-Z]{4,}\b/g, w => w[0] + w.slice(1).toLowerCase()).replace(/\s+/g, ' ').trim(); }
+function sayName(p) { let n = clean(p.nick); if (n.replace(/[^a-z]/gi, '').length < 2) n = clean(p.id); if (n.length > 22) n = n.split(' ').slice(0, 2).join(' ').slice(0, 22); return n.replace(/[^a-z]/gi, '').length >= 2 && !/^user\b/i.test(n) ? n : 'friend'; }
+function names(a) { const n = [...new Set(a)]; return n.length === 1 ? n[0] : n.length === 2 ? `${n[0]} and ${n[1]}` : n.length === 3 ? `${n[0]}, ${n[1]} and ${n[2]}` : `${n[0]}, ${n[1]} and ${n.length - 2} others`; }
+function say(line, first) { if (!VOICE_ON) return; if (first) vq.say.unshift(line); else vq.say.push(line); if (vq.say.length > 4) vq.say.splice(first ? 4 : 1, 1); }
+function speak(text) { if (!voice) return; const u = new SpeechSynthesisUtterance(text); u.voice = voice; u.lang = voice.lang; u.rate = RATE; u.pitch = 0.85; u.volume = VOL;
+  u.onend = () => { speakUntil = 0; }; u.onerror = (e) => { speakUntil = 0; if (e.error === 'not-allowed') { needClick = true; vq.say.unshift(text); } }; speakUntil = T + 2 + text.length * 0.09; if (window.__spoken) window.__spoken.push(text); speechSynthesis.speak(u); }
+setInterval(() => {
+  if (!VOICE_ON || !voice || needClick || T < speakUntil || speechSynthesis.speaking || speechSynthesis.pending) return;
+  if (vq.say.length) return speak(vq.say.shift());
+  if (vq.follow.length) { const n = vq.follow.splice(0); return speak(`Thank you for the follow, ${names(n)}. Here's a golden lantern for you.`); }
+  if (vq.gift.length) { const g = vq.gift.splice(0); return speak(g.length === 1 ? `Thank you for the ${g[0].gift}, ${g[0].n}.` : `Thank you for the gifts, ${names(g.map(x => x.n))}.`); }
+  if (vq.walk.length && T - lastWalkSay > 16) { const n = vq.walk.splice(0); lastWalkSay = T; return speak(`${names(n)} ${n.length > 1 ? 'are' : 'is'} cheering him on.`); }
+}, 250);
+
+/* ---------------- random events: every 5 minutes, even with no one interacting ---------------- */
+const EVENTS = {
+  bloodmoon: { name: '🩸 BLOOD MOON', sub: 'everything turns red · gifts knock you back 2x', dur: 45, col: '#ff3b4e' },
+  blackout:  { name: '🌑 BLACKOUT', sub: 'the lights are dead · only your candles help', dur: 30, col: '#c8c8ff' },
+  slime:     { name: '🟢 SLIMY FLOOR', sub: 'you run 25% slower', dur: 45, col: '#7aff7a' },
+  fog:       { name: '🌫️ WHISPERING FOG', sub: 'you can barely see anything', dur: 40, col: '#dfe8ff' },
+  rush:      { name: '❤️‍🔥 ADRENALINE RUSH', sub: 'you run 30% faster', dur: 30, col: '#ffb347' }
+};
+const EVENT_EVERY = Math.max(30, Number(Q.get('every') || 300));
+let ev = null, nextEventAt = EVENT_EVERY, lastEv = null;
+function startEvent(type) { type = type || pick(Object.keys(EVENTS).filter(k => k !== lastEv)); lastEv = type; ev = { type, t: T, end: T + EVENTS[type].dur }; SFX.sting(0.6);
+  say({ bloodmoon: 'The blood moon is rising.', blackout: 'The lights are dying. Light your candles.', slime: 'The floor is slimy. Careful.', fog: 'Something is whispering in the fog.', rush: 'Adrenaline. Run!' }[type], true); }
+const evOn = (t) => ev && ev.type === t;
+function eventTint() {   // drawn over the hallway, under the HUD
+  if (!ev) return; const a = clamp((T - ev.t) / 1.5) * clamp((ev.end - T) / 1.5);
+  if (ev.type === 'bloodmoon') { X.fillStyle = `rgba(160,0,10,${0.32 * a})`; X.fillRect(0, 0, W, H); }
+  if (ev.type === 'slime') { X.save(); X.globalAlpha = 0.5 * a; const g = X.createLinearGradient(0, 1150, 0, H); g.addColorStop(0, 'rgba(60,200,60,0)'); g.addColorStop(1, 'rgba(60,200,60,0.75)'); X.fillStyle = g; X.fillRect(0, 1150, W, H - 1150);
+    X.fillStyle = 'rgba(120,255,120,0.6)'; for (let i = 0; i < 8; i++) { const x = (i * 137 + 40) % W, l = 40 + ((T * 30 + i * 50) % 120); X.fillRect(x, 0, 10, l); X.beginPath(); X.arc(x + 5, l, 9, 0, 7); X.fill(); } X.restore(); }
+  if (ev.type === 'fog') { X.fillStyle = `rgba(150,160,175,${0.45 * a})`; X.fillRect(0, 0, W, H); }
+  if (ev.type === 'rush') { const p = 0.5 + 0.5 * Math.sin(T * 9); const g = X.createRadialGradient(540, 1100, 300, 540, 1100, 1100); g.addColorStop(0, 'rgba(255,60,40,0)'); g.addColorStop(1, `rgba(255,60,40,${0.35 * a * p})`); X.fillStyle = g; X.fillRect(0, 0, W, H); }
+}
+function eventBanner() {
+  if (!ev) { const left = nextEventAt - T; if (left < 10 && left > 0) { X.save(); X.font = `800 26px ${FONT}`; X.textAlign = 'center'; X.fillStyle = 'rgba(255,200,200,0.85)'; X.fillText(`Something is coming… ${Math.ceil(left)}`, 540, 1170); X.restore(); } return; }
+  const E = EVENTS[ev.type], a = T - ev.t;
+  if (a < 4) { bigText(E.name, 1000, E.col, clamp(a / 0.3) * clamp((4 - a) / 0.5)); X.save(); X.globalAlpha = clamp(a / 0.3) * clamp((4 - a) / 0.5); X.font = `800 34px ${FONT}`; X.textAlign = 'center'; X.lineWidth = 8; X.strokeStyle = '#000'; X.strokeText(E.sub, 540, 1060, 980); X.fillStyle = '#fff'; X.fillText(E.sub, 540, 1060, 980); X.restore(); }
+  X.save(); X.font = `800 24px ${FONT}`; X.textAlign = 'center'; const t = `${E.name}  ${Math.ceil(ev.end - T)}s`, w = X.measureText(t).width + 40; X.fillStyle = 'rgba(0,0,0,0.75)'; rr(540 - w / 2, 1150, w, 42, 21); X.fill(); X.strokeStyle = E.col; X.lineWidth = 3; X.stroke(); X.fillStyle = E.col; X.fillText(t, 540, 1179); X.restore();
+}
+
+/* ---------------- state ---------------- */
+const people = new Map(), wallNames = [], scares = [];
+let camZ = 0, speed = 0, impulse = 0, light = 75, likesBank = 0, recent = [], vote = null, reveal = null, scare = null, blackout = null, shakeT = -9, shakeK = 0, nextVoteAt = 60, knock = null, finished = null, pathMsg = null, wallFlare = -99;
+const toasts = []; function toast(text, col = '#ffffff') { toasts.unshift({ text, col, t: T }); if (toasts.length > 3) toasts.length = 3; }
+const BODY_COLS = ['#ff5c8a', '#ffd84a', '#1fb5a8', '#7ad1ff', '#b48aff', '#ff9a4a', '#9be07a', '#ff6ad5'];
+let countLog = []; const cpmNow = () => (countLog = countLog.filter(t => T - t < 60)).length;
+function person(u) { let p = people.get(u.id); if (!p) { p = { id: u.id, nick: u.nick || u.id, name: String(u.nick || u.id).slice(0, 14), col: BODY_COLS[hash(u.id) % BODY_COLS.length], last: -99, gold: false, crown: false, seen: T, bubble: '', bubbleT: -9, isNew: true };
+  people.set(u.id, p); if (people.size > 400) { const old = [...people.values()].sort((a, b) => a.seen - b.seen)[0]; people.delete(old.id); } wallNames.push(p.name); if (wallNames.length > 300) wallNames.shift(); } p.seen = T; return p; }
+
+/* ---------------- events ---------------- */
+function queueScare(type, by, push) { if (scares.length > 5) scares.shift(); scares.push({ type, by, push }); }
+function onComment(u, text) {
+  text = String(text || '').trim(); if (HOSTS.includes(String(u.id).toLowerCase()) && /^!/.test(text)) return hostCommand(text);
+  const p = person(u); p.bubble = text.slice(0, 32); p.bubbleT = T;
+  if (vote) { const t = text.toLowerCase(); if (/^(l|left|1)\b/.test(t)) vote.v.set(p.id, 'L'); else if (/^(r|right|2)\b/.test(t)) vote.v.set(p.id, 'R'); }
+  if (T - p.last < 3) return;                                   // each person counts once every 3 seconds
+  p.last = T; countLog.push(T); S.brave[p.id] = { n: p.name, c: (S.brave[p.id] ? S.brave[p.id].c : 0) + 1 };
+  recent = recent.filter(r => r !== p.id); recent.unshift(p.id); if (recent.length > 12) recent.length = 12;
+  impulse = Math.min(3, impulse + 0.35); SFX.blip();
+  if (p.isNew) { p.isNew = false; if (VOICE_ON) vq.walk.push(sayName(p)); }
+}
+let lastLikeCat = -99;
+function onLike(u, n) { light = Math.min(100, light + n * 0.3); likesBank += n; if (likesBank >= 100 && T - lastLikeCat > 20) { likesBank = 0; lastLikeCat = T; queueScare('cat', null, 0); } else likesBank = Math.min(likesBank, 100); }
+function onGift(u, gift, coins, count = 1) {
+  const p = person(u), each = Math.max(1, Math.round(coins / count)), G = giftFor(gift, each), sn = sayName(p); G.flash = T; p.seen = T;
+  const reps = Math.min(count, 5); S.gifters[p.id] = { n: p.name, c: (S.gifters[p.id] ? S.gifters[p.id].c : 0) + coins };
+  for (let i = 0; i < reps; i++) queueScare(G.fx, p.name, G.push);
+  toast(`${{ lady: '👻', slit: '😷', mary: '🪞', moth: '🦋', hat: '🎩', reaper: '💀' }[G.fx]} @${p.name} sent ${gift}${count > 1 ? ' x' + count : ''} → ${G.back}${reps > 1 ? ' x' + reps : ''}`, '#ffb0b0');
+  say(`${sn} sent ${gift === 'Hand Heart' ? 'a Hand Heart' : 'the ' + gift}. ${{ lady: 'Do you see her?', slit: 'She wants to ask you something.', mary: 'Do not look in the mirror.', moth: 'Something is on the ceiling.', hat: 'The Hat Man is here.', reaper: 'Death is here. Back to the start.' }[G.fx]}`);
+}
+function onFollow(u) { const p = person(u); p.gold = true; recent = [p.id, ...recent.filter(r => r !== p.id)].slice(0, 6); toast(`🏮 @${p.name} followed → golden lantern`, '#ffe08a'); SFX.chime(); if (VOICE_ON) vq.follow.push(sayName(p)); }
+function onShare(u) { const p = person(u); toast(`🔁 @${p.name} shared the run`, '#c8f0ff'); light = Math.min(100, light + 10); impulse = Math.min(3, impulse + 1); }
+const HOSTS = String(Q.get('host') || 'nowyouknowanimated,khen_mo').toLowerCase().split(',').map(x => x.trim().replace(/^@/, ''));
+function hostCommand(t) { const c = t.toLowerCase().replace(/^!\s*/, '').split(/\s+/)[0];
+  if (c === 'reset') { S.dist = 0; S.runT = 0; S.brave = {}; S.gifters = {}; ev = null; camZ = 0; vote = null; scare = null; scares.length = 0; blackout = null; knock = null; finished = null; light = 75; toast('🏁 New run! Back to 0 km'); save(); }
+  else if (c === 'blackout') startEvent('blackout');
+  else if (c === 'event') startEvent();
+  else if (['bloodmoon', 'slime', 'fog', 'rush'].includes(c)) startEvent(c);
+  else if (c === 'path') { if (vote) vote.end = T; else nextVoteAt = T; }
+  else if (c === 'light') light = 100;
+}
+
+/* ---------------- paths: comment L or R ---------------- */
+function startVote() { vote = { start: T, end: T + 15, v: new Map() }; toast('🔀 Two paths! Comment L or R', '#ffffff'); SFX.creak(); }
+function endVote() {
+  let l = 0, r = 0; for (const c of vote.v.values()) c === 'L' ? l++ : r++;
+  const side = l === r ? pick(['L', 'R']) : l > r ? 'L' : 'R', good = Math.random() < 0.6, m = good ? 300 : 150;
+  if (good) { S.dist = Math.min(GOAL, S.dist + m); camZ += 20; SFX.chime(); } else { S.dist = Math.max(0, S.dist - m); SFX.sting(0.5); }
+  pathMsg = { t: T, text: good ? `${side === 'L' ? '⬅️ Left' : 'Right ➡️'}: SHORTCUT! +300 m` : `${side === 'L' ? '⬅️ Left' : 'Right ➡️'}: DEAD END… −150 m`, good };
+  say(good ? `The crowd chose ${side === 'L' ? 'left' : 'right'}. A shortcut!` : `The crowd chose ${side === 'L' ? 'left' : 'right'}. Dead end.`);
+  vote = null; nextVoteAt = T + 120;
+}
+
+/* ---------------- knockback + blackout ---------------- */
+function startKnock(push, type) { if (evOn('bloodmoon')) push *= 2; const from = S.dist, to = Math.max(0, S.dist - push); if (from - to < 1) return; knock = { t: T, from, to, z0: camZ, back: Math.min(28, (from - to) / 40 + 6) }; }
+function startBlackout(p) { blackout = { t: T, by: p ? p.name : null }; scares.length = 0; scare = null; SFX.sting(1.2); toast(`🐶 @${p ? p.name : 'the host'} caused a BLACKOUT`, '#ff8a8a'); say(p ? `${sayName(p)} turned off the lights. Back to the start.` : 'The lights are going out.', true); }
+function drawBlackout(dt) {
+  if (!blackout) return; const a = T - blackout.t;
+  X.fillStyle = 'rgba(0,0,0,0.9)'; X.fillRect(0, 0, W, H);
+  if (a < 7) { const k = a / 7; for (let i = 0; i < 6; i++) { const z = 14 - k * 12 + i * 1.5 + Math.sin(i) * 2, e = P(Math.sin(i * 2.3 + a * 0.6) * 1.6, -0.2 + (i % 3) * 0.7, camZ + Math.max(1.2, z)), s = e[2]; X.fillStyle = '#ff2a2a'; X.shadowColor = '#f00'; X.shadowBlur = 20; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(e[0] + d * s * 0.08, e[1], s * 0.03, s * 0.015, 0, 0, 7); X.fill(); } X.shadowBlur = 0; }
+    if (Math.floor(a * 1.6) % 2 === 0) bigText('BLACKOUT', 1000, RED, 1); if (Math.floor(a * 2) !== Math.floor((a - dt) * 2)) SFX.heart();
+    S.dist = Math.max(0, S.dist - Math.max(200, S.dist) * dt * 0.5); }
+  else if (a < 9.5) { S.dist = 0; bigText('Back to the start… 0 km', 1000, '#ffffff', clamp((a - 7) / 0.5)); }
+  else { blackout = null; S.dist = 0; light = 80; toast('🏁 Starting over from 0 km', '#ffffff'); save(); }
+}
+/* ---------------- TikFinity ---------------- */
+let wsState = 'connecting', sock = null;
+function userOf(d) { const u = d.user || d; const id = String(u.uniqueId || d.uniqueId || u.userId || d.userId || u.nickname || 'viewer'); return { id, nick: u.nickname || d.nickname || id }; }
+function handle(msg) { const ev = String(msg.event || msg.type || '').toLowerCase(), d = msg.data || msg;
+  if (ev === 'chat' || ev === 'comment') return onComment(userOf(d), d.comment || d.text || '');
+  if (ev === 'like') return onLike(userOf(d), Number(d.likeCount || d.count || 1));
+  if (ev === 'gift') { if (Number(d.giftType) === 1 && d.repeatEnd === false) return; const n = Math.max(1, Number(d.repeatCount || 1)); return onGift(userOf(d), d.giftName || 'gift', Number(d.diamondCount || 1) * n, n); }
+  if (ev === 'follow') return onFollow(userOf(d)); if (ev === 'share') return onShare(userOf(d));
+  if (ev === 'social') { const s = String(d.displayType || d.label || ''); if (/follow/i.test(s)) return onFollow(userOf(d)); if (/share/i.test(s)) return onShare(userOf(d)); } }
+function connect() { if (DEMO && Q.get('ws') == null) { wsState = 'demo'; return; } try { sock = new WebSocket(WS_URL); } catch (e) { wsState = 'error'; return setTimeout(connect, 3000); }
+  wsState = 'connecting'; sock.onopen = () => { wsState = 'connected'; }; sock.onmessage = (e) => { try { const m = JSON.parse(e.data); Array.isArray(m) ? m.forEach(handle) : handle(m); } catch (err) {} };
+  sock.onclose = () => { wsState = 'reconnecting'; setTimeout(connect, 2500); }; sock.onerror = () => { try { sock.close(); } catch (e) {} }; }
+connect();
+
+/* ============================== 3D HALLWAY ============================== */
+const VPX = 540, VPY = 1010, F = 720, HW = 2.1, FY = -1.45, CY = 1.65, SEG = 2.2;
+let bobX = 0, bobY = 0, stepPh = 0;
+function P(x, y, z) { const dz = Math.max(0.3, z - camZ), s = F / dz; return [VPX + x * s + bobX, VPY - y * s + bobY, s, dz]; }
+function quad(a, b, c, d, fill) { X.beginPath(); X.moveTo(a[0], a[1]); X.lineTo(b[0], b[1]); X.lineTo(c[0], c[1]); X.lineTo(d[0], d[1]); X.closePath(); X.fillStyle = fill; X.fill(); }
+const fogK = (dz) => clamp(1 - dz / (evOn('fog') ? 9 : 22)) ** 1.6;
+const lit = (hex, k) => shade(hex, 0.12 + 0.88 * k);
+function lightOn(k) { if (blackout || evOn('blackout')) return false; const h = hash('L' + k) % 5; if (h === 0) return Math.sin(T * 13 + k) > 0.4 || Math.sin(T * 3.1 + k) > 0.8; return h === 1; }   // most lights are dead
+function drawDoor(side, z0, z1, k, opts = {}) {
+  const x = side * HW * 0.995, a = P(x, FY, z0), b = P(x, FY, z1), c = P(x, FY + 2.35, z1), d = P(x, FY + 2.35, z0), f = fogK((a[3] + b[3]) / 2);
+  quad(a, b, c, d, lit(opts.color || '#4a2f22', f));
+  if (opts.open) { const o = opts.open; const e = P(x - side * 0.0, FY, z0 + (z1 - z0) * (1 - o)); quad(a, [e[0], e[1]], [e[0], P(x, FY + 2.35, z0 + (z1 - z0) * (1 - o))[1]], d, opts.inside || '#000'); }
+  X.strokeStyle = `rgba(0,0,0,${0.6 * f})`; X.lineWidth = Math.max(1, 3 * a[2] / 200); X.beginPath(); X.moveTo(...a.slice(0, 2)); X.lineTo(...b.slice(0, 2)); X.lineTo(...c.slice(0, 2)); X.lineTo(...d.slice(0, 2)); X.closePath(); X.stroke();
+  const kn = P(x, FY + 1.1, z0 + (z1 - z0) * 0.8); X.fillStyle = `rgba(220,190,120,${f})`; X.beginPath(); X.arc(kn[0], kn[1], Math.max(1.5, kn[2] * 0.05), 0, 7); X.fill();
+  if (opts.plate && a[2] > 26) { const pl = P(x, FY + 1.85, (z0 + z1) / 2); X.save(); X.font = `700 ${Math.round(clamp(pl[2] * 0.11, 9, 40))}px ${SERIF}`; X.textAlign = 'center'; X.fillStyle = `rgba(230,210,160,${f})`; X.fillText(opts.plate, pl[0], pl[1]); X.restore(); }
+}
+function drawLockers(side, z0, z1) { const x = side * HW * 0.995, n = 3, f = fogK(P(x, 0, (z0 + z1) / 2)[3]);
+  for (let i = 0; i < n; i++) { const za = z0 + (z1 - z0) * i / n, zb = z0 + (z1 - z0) * (i + 0.92) / n, a = P(x, FY, za), b = P(x, FY, zb), c = P(x, FY + 2.0, zb), d = P(x, FY + 2.0, za); quad(a, b, c, d, lit(i % 2 ? '#3d4a52' : '#36434b', f));
+    if (a[2] > 30) { X.strokeStyle = `rgba(0,0,0,${0.5 * f})`; X.lineWidth = 1.5; for (let v = 0; v < 3; v++) { const p1 = P(x, FY + 1.55 + v * 0.1, za + (zb - za) * 0.2), p2 = P(x, FY + 1.55 + v * 0.1, za + (zb - za) * 0.8); X.beginPath(); X.moveTo(p1[0], p1[1]); X.lineTo(p2[0], p2[1]); X.stroke(); } } } }
+function drawCandle(side, z, name, glows) { const x = side * HW * 0.97, p = P(x, 0.25, z); if (p[3] > 26) return; const s = p[2], f = fogK(p[3]);
+  X.fillStyle = `rgba(230,220,200,${f})`; X.fillRect(p[0] - s * 0.025, p[1] - s * 0.02, s * 0.05, s * 0.14);
+  const fl = 0.9 + 0.1 * Math.sin(T * 17 + z); X.fillStyle = `rgba(255,190,90,${f})`; X.beginPath(); X.ellipse(p[0], p[1] - s * 0.05, s * 0.02 * fl, s * 0.045 * fl, 0, 0, 7); X.fill();
+  glows.push([p[0], p[1] - s * 0.05, s * 0.9, 0.55 * f]);
+  if (name && s > 34) { const fs = Math.round(clamp(s * 0.09, 10, 34)); X.save(); X.font = `700 ${fs}px ${SERIF}`; X.textAlign = 'center'; X.fillStyle = `rgba(255,214,150,${0.9 * f})`; X.fillText(name, p[0] - side * fs * 1.2, p[1] - s * 0.13); X.restore(); }
+}
+function scene(glows) {
+  const k0 = Math.floor(camZ / SEG), K = 17;
+  for (let k = k0 + K; k >= k0; k--) {
+    const z0 = k * SEG, z1 = z0 + SEG, a = P(-HW, FY, z0), b = P(HW, FY, z0), c = P(HW, FY, z1), d = P(-HW, FY, z1), f = fogK(a[3]), f1 = fogK(d[3]);
+    if (d[3] < 0.31 && a[3] < 0.31) continue;
+    const on = lightOn(k), base = on ? 1 : 0.35;
+    quad(d, c, b, a, lit(k % 2 ? '#2a2622' : '#24201d', f * base));                                  // floor
+    quad(P(-HW, CY, z1), P(HW, CY, z1), P(HW, CY, z0), P(-HW, CY, z0), lit('#2b2b30', f * base * 0.8));  // ceiling
+    quad(P(-HW, FY, z1), P(-HW, FY, z0), P(-HW, CY, z0), P(-HW, CY, z1), lit('#4a4038', f * base * 0.9)); // left wall
+    quad(P(HW, FY, z0), P(HW, FY, z1), P(HW, CY, z1), P(HW, CY, z0), lit('#433a33', f * base * 0.8));    // right wall
+    // baseboard + wainscot line
+    for (const sd of [-1, 1]) { const p1 = P(sd * HW, FY + 0.95, z0), p2 = P(sd * HW, FY + 0.95, z1); X.strokeStyle = `rgba(0,0,0,${0.35 * f})`; X.lineWidth = Math.max(1, p1[2] * 0.012); X.beginPath(); X.moveTo(p1[0], p1[1]); X.lineTo(p2[0], p2[1]); X.stroke(); }
+    // doors / lockers (doors every other segment)
+    const voteK = vote ? Math.floor(vote.z / SEG) : -99;
+    for (const sd of [-1, 1]) {
+      if (k === voteK) {
+        const isL = sd === -1, o = reveal && reveal.side === (isL ? 'L' : 'R') ? ease(clamp((T - reveal.t) / 0.9)) : 0;
+        drawDoor(sd, z0 + 0.25, z1 - 0.25, k, { color: '#5a3424', plate: isL ? (vote.lName ? vote.lName + "'s room" : 'L') : 'R', open: o, inside: '#120a08' });
+        const lab = P(sd * HW * 0.99, FY + 2.75, (z0 + z1) / 2); if (!reveal) { X.save(); X.font = `900 ${Math.round(clamp(lab[2] * 0.3, 20, 140))}px ${FONT}`; X.textAlign = 'center'; X.fillStyle = isL ? '#7ad1ff' : '#ff8a5a'; X.shadowColor = X.fillStyle; X.shadowBlur = 30; X.fillText(isL ? 'L' : 'R', lab[0], lab[1]); X.restore(); }
+      } else if ((k + (sd > 0 ? 1 : 0)) % 2 === 0) drawDoor(sd, z0 + 0.35, z1 - 0.35, k, { plate: a[2] > 40 ? String(100 + (k % 97)) : null });
+      else drawLockers(sd, z0 + 0.15, z1 - 0.15);
+    }
+    // ceiling light panel + floor pool
+    const l0 = P(-0.5, CY - 0.01, z0 + 0.9), l1 = P(0.5, CY - 0.01, z0 + 0.9), l2 = P(0.5, CY - 0.01, z0 + 1.3), l3 = P(-0.5, CY - 0.01, z0 + 1.3);
+    quad(l0, l1, l2, l3, on ? `rgba(235,240,220,${0.25 + 0.75 * f})` : `rgba(60,60,60,${f})`);
+    if (on) glows.push([(l0[0] + l2[0]) / 2, P(0, FY, z0 + 1.1)[1], P(0, FY, z0 + 1.1)[2] * 1.6, 0.18 * f]);
+    // candles with names on both walls
+    if (wallNames.length) { const nmL = wallNames[(k * 2) % wallNames.length], nmR = wallNames[(k * 2 + 1) % wallNames.length]; drawCandle(-1, z0 + 1.1, nmL, glows); drawCandle(1, z0 + 1.1, nmR, glows); }
+  }
+}
+/* ---------------- jumpscares: famous folklore / urban-legend monsters (our own drawings) ---------------- */
+const SCARE_LEN = { cat: 2.0, lady: 3.0, slit: 3.6, mary: 3.6, moth: 2.8, hat: 4.2, reaper: 4.6 };
+function startScare(s) { scare = Object.assign({ t: T }, s); const st = { cat: () => SFX.hiss(), lady: () => SFX.boo(), slit: () => {}, mary: () => SFX.heart(), moth: () => { SFX.sting(0.8); noise(1.2, 0.2, 400, 90, 'lowpass'); }, hat: () => SFX.heart(), reaper: () => { SFX.sting(1.2); } }[s.type]; st && st(); }
+function face(cx, cy, r, skin) { X.fillStyle = skin; X.beginPath(); X.ellipse(cx, cy, r * 0.78, r, 0, 0, 7); X.fill(); }
+function hairBack(cx, cy, r, len) {   // long black hair behind the face
+  X.fillStyle = '#060507'; X.beginPath(); X.moveTo(cx - r * 1.15, cy + len); X.quadraticCurveTo(cx - r * 1.35, cy - r * 1.3, cx, cy - r * 1.15); X.quadraticCurveTo(cx + r * 1.35, cy - r * 1.3, cx + r * 1.15, cy + len); X.closePath(); X.fill(); }
+function hairFront(cx, cy, r, len, coverRight) {   // side curtains framing the face; one lock hides her right eye
+  X.fillStyle = '#060507';
+  for (const d of [-1, 1]) { X.beginPath(); X.moveTo(cx + d * r * 0.2, cy - r * 1.05); X.quadraticCurveTo(cx + d * r * 0.95, cy - r * 0.9, cx + d * r * 0.85, cy + len); X.lineTo(cx + d * r * 1.15, cy + len); X.quadraticCurveTo(cx + d * r * 1.3, cy - r * 1.2, cx + d * r * 0.2, cy - r * 1.15); X.closePath(); X.fill(); }
+  if (coverRight) { X.beginPath(); X.moveTo(cx - r * 0.05, cy - r * 1.08); X.quadraticCurveTo(cx + r * 0.1, cy - r * 0.2, cx + r * 0.05, cy + r * 0.55); X.quadraticCurveTo(cx + r * 0.45, cy + r * 0.4, cx + r * 0.8, cy + r * 0.2); X.quadraticCurveTo(cx + r * 0.75, cy - r * 0.9, cx - r * 0.05, cy - r * 1.08); X.fill(); }
+  else { X.beginPath(); X.moveTo(cx - r * 0.75, cy - r * 0.55); X.quadraticCurveTo(cx, cy - r * 0.85, cx + r * 0.75, cy - r * 0.55); X.quadraticCurveTo(cx, cy - r * 1.4, cx - r * 0.75, cy - r * 0.55); X.fill(); }
+  X.strokeStyle = 'rgba(50,50,60,0.45)'; X.lineWidth = 3; for (let i = 0; i < 10; i++) { const d = i < 5 ? -1 : 1, x = cx + d * r * (0.9 + (i % 5) * 0.05); X.beginPath(); X.moveTo(x, cy - r * 0.6); X.quadraticCurveTo(x + Math.sin(T * 2 + i) * 6, cy + len * 0.5, x + d * 4, cy + len); X.stroke(); } }
+function hairCurtain(cx, cy, r, len, coverRight) { hairFront(cx, cy, r, len, coverRight); }
+function eye(x, y, rx, ry, iris = '#111', glow = null) { X.fillStyle = '#f4f0e6'; X.beginPath(); X.ellipse(x, y, rx, ry, 0, 0, 7); X.fill(); if (glow) { X.shadowColor = glow; X.shadowBlur = 20; } X.fillStyle = iris; X.beginPath(); X.arc(x, y, ry * 0.55, 0, 7); X.fill(); X.shadowBlur = 0; }
+function drawScare() {
+  if (!scare) return; const a = T - scare.t, L = SCARE_LEN[scare.type]; if (a > L) { const s0 = scare; scare = null; if (s0.push) startKnock(s0.push, s0.type); return; }
+  const out = clamp((L - a) / 0.35); X.save(); X.globalAlpha = out;
+  if (scare.type === 'cat') {                                              // secret: every 100 likes
+    const k = ease(clamp(a / 0.3)), sc = 0.3 + k * 1.25; X.translate(540, 1080); X.scale(sc, sc);
+    X.fillStyle = '#0d0b10'; X.beginPath(); X.ellipse(0, 120, 260, 230, 0, 0, 7); X.fill(); X.beginPath(); X.arc(0, -90, 190, 0, 7); X.fill();
+    for (const d of [-1, 1]) { X.beginPath(); X.moveTo(d * 70, -240); X.lineTo(d * 175, -330); X.lineTo(d * 175, -150); X.closePath(); X.fill(); }
+    X.fillStyle = '#ffd23a'; X.shadowColor = '#ffd23a'; X.shadowBlur = 40; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(d * 70, -110, 46, 36, 0, 0, 7); X.fill(); } X.shadowBlur = 0; X.fillStyle = '#000'; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(d * 70, -110, 9, 32, 0, 0, 7); X.fill(); }
+    X.fillStyle = '#ff7aa0'; X.beginPath(); X.moveTo(-60, -20); X.quadraticCurveTo(0, 60, 60, -20); X.quadraticCurveTo(0, 20, -60, -20); X.fill(); X.fillStyle = '#fff'; for (const d of [-1, 1]) { X.beginPath(); X.moveTo(d * 40, -14); X.lineTo(d * 30, 30); X.lineTo(d * 22, -10); X.fill(); }
+    X.restore(); bigText('MRRAAOW!', 1560, '#ffd23a', out); return;
+  }
+  if (scare.type === 'lady') {                                            // Rose: the Pale Lady
+    const near = a > 1.4, k = near ? ease(clamp((a - 1.4) / 0.18)) : 0; if (near && !scare.s) { scare.s = 1; SFX.sting(1); shakeT = T; shakeK = 18; }
+    if (!near) { const p = P(0.2 * Math.sin(a), FY, camZ + 12), s = p[2]; X.globalAlpha = out * (Math.sin(a * 25) > -0.3 ? 0.9 : 0.2); X.fillStyle = '#e8e6e0'; X.beginPath(); X.moveTo(p[0] - s * 0.3, p[1]); X.lineTo(p[0] - s * 0.18, p[1] - s * 1.3); X.lineTo(p[0] + s * 0.18, p[1] - s * 1.3); X.lineTo(p[0] + s * 0.3, p[1]); X.closePath(); X.fill(); hairBack(p[0], p[1] - s * 1.45, s * 0.16, s * 0.5); face(p[0], p[1] - s * 1.45, s * 0.16, '#d8d6d0'); hairCurtain(p[0], p[1] - s * 1.45, s * 0.16, s * 0.5, true); X.restore(); return; }
+    const r = 260 + k * 160; X.translate(540, 1000);
+    X.fillStyle = '#ecebe6'; X.beginPath(); X.moveTo(-r * 1.4, 900); X.quadraticCurveTo(-r * 1.1, r * 0.9, 0, r * 0.85); X.quadraticCurveTo(r * 1.1, r * 0.9, r * 1.4, 900); X.fill();
+    hairBack(0, 0, r, r * 2.2); face(0, 0, r, '#dcdad4'); X.fillStyle = 'rgba(80,90,110,0.35)'; X.beginPath(); X.ellipse(-r * 0.3, -r * 0.08, r * 0.24, r * 0.2, 0, 0, 7); X.fill(); eye(-r * 0.3, -r * 0.1, r * 0.17, r * 0.13, '#0a0a0a');
+    X.strokeStyle = '#3a2a2a'; X.lineWidth = 6; X.beginPath(); X.moveTo(-r * 0.2, r * 0.5); X.quadraticCurveTo(0, r * 0.42, r * 0.2, r * 0.5); X.stroke();
+    hairCurtain(0, 0, r, r * 2.2, true); X.restore(); bigText('THE PALE LADY', 1640, '#e8e6e0', out); return;
+  }
+  if (scare.type === 'slit') {                                            // Finger Heart: the Slit-Mouthed Woman
+    const r = 230 + ease(clamp((a - 2.0) / 0.2)) * 170, masked = a < 2.0; if (!masked && !scare.s) { scare.s = 1; SFX.sting(1); shakeT = T; shakeK = 20; }
+    X.translate(540, 1000); X.fillStyle = '#b8a07a'; X.beginPath(); X.moveTo(-r * 1.5, 900); X.quadraticCurveTo(-r * 1.2, r * 0.8, 0, r * 0.75); X.quadraticCurveTo(r * 1.2, r * 0.8, r * 1.5, 900); X.fill();
+    hairBack(0, 0, r, r * 1.8); face(0, 0, r, '#e6d6c4'); eye(-r * 0.3, -r * 0.18, r * 0.14, r * 0.09, '#1a0a0a'); eye(r * 0.3, -r * 0.18, r * 0.14, r * 0.09, '#1a0a0a');
+    if (masked) { X.fillStyle = '#f4f4f0'; rr(-r * 0.62, -r * 0.02, r * 1.24, r * 0.62, r * 0.2); X.fill(); X.strokeStyle = '#cfcfc8'; X.lineWidth = 4; for (let i = 1; i < 4; i++) { X.beginPath(); X.moveTo(-r * 0.55, r * 0.1 * i + r * 0.05); X.lineTo(r * 0.55, r * 0.1 * i + r * 0.05); X.stroke(); } }
+    else { X.fillStyle = '#1a0606'; X.beginPath(); X.moveTo(-r * 0.72, r * 0.12); X.quadraticCurveTo(0, r * 0.75, r * 0.72, r * 0.12); X.quadraticCurveTo(0, r * 0.4, -r * 0.72, r * 0.12); X.fill(); X.fillStyle = '#f4f0e0'; for (let i = -6; i <= 6; i++) { const x = i * r * 0.1; X.fillRect(x - r * 0.035, r * 0.22 + Math.abs(i) * -r * 0.012, r * 0.07, r * 0.1); } }
+    hairCurtain(0, 0, r, r * 1.8, false); X.restore();
+    if (masked) bigText('"Am I pretty?"', 1620, '#f0e6d6', clamp(a / 0.3) * out); else bigText('SLIT-MOUTHED WOMAN', 1620, '#ffb0a0', out); return;
+  }
+  if (scare.type === 'mary') {                                            // Rosa: Bloody Mary in the mirror
+    const show = clamp((a - 1.6) / 0.25), crack = a > 2.2; if (crack && !scare.s) { scare.s = 1; SFX.sting(1); noise(0.4, 0.4, 5000, 2000, 'highpass'); shakeT = T; shakeK = 16; }
+    X.translate(540, 1050); X.fillStyle = '#3a2a1a'; rr(-330, -470, 660, 900, 40); X.fill(); X.fillStyle = `rgb(${40 + show * 30},${30},${34})`; rr(-290, -430, 580, 820, 30); X.fill();
+    X.fillStyle = 'rgba(200,210,220,0.12)'; X.beginPath(); X.moveTo(-250, -400); X.lineTo(-120, -400); X.lineTo(-260, -100); X.fill();
+    if (show > 0) { X.globalAlpha = out * show; hairBack(0, -40, 220, 380); face(0, -40, 220, '#9a8a86'); X.fillStyle = '#000'; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(d * 75, -70, 46, 52, 0, 0, 7); X.fill(); } X.fillStyle = '#ff3030'; X.shadowColor = '#f00'; X.shadowBlur = 20; for (const d of [-1, 1]) { X.beginPath(); X.arc(d * 75, -66, 9, 0, 7); X.fill(); } X.shadowBlur = 0; X.fillStyle = '#100'; X.beginPath(); X.ellipse(0, 90, 50, 70 * show, 0, 0, 7); X.fill(); hairCurtain(0, -40, 220, 380, false); }
+    if (crack) { X.globalAlpha = out; X.strokeStyle = '#fff'; X.lineWidth = 4; for (let i = 0; i < 9; i++) { const an = i / 9 * 6.28 + 0.3; X.beginPath(); X.moveTo(40, 10); X.lineTo(40 + Math.cos(an) * 160, 10 + Math.sin(an) * 160); X.lineTo(40 + Math.cos(an + 0.2) * 360, 10 + Math.sin(an + 0.2) * 360); X.stroke(); } X.fillStyle = '#9a8a86'; X.beginPath(); X.ellipse(40, 10, 90, 110, 0, 0, 7); X.fill(); }
+    X.restore(); bigText(a < 1.6 ? 'Bloody Mary… Bloody Mary…' : 'BLOODY MARY', 1660, '#ff8a8a', out); return;
+  }
+  if (scare.type === 'moth') {                                            // Doughnut: Mothman swoops from the ceiling
+    const k = ease(clamp(a / 1.2)), y = -300 + k * 1300, sc = 0.5 + k * 1.6, flap = Math.sin(a * 14) * 0.25; if (a > 1.0 && !scare.s) { scare.s = 1; shakeT = T; shakeK = 24; SFX.sting(1.1); }
+    X.translate(540, y); X.scale(sc, sc); X.fillStyle = '#0b0a0c';
+    for (const d of [-1, 1]) { X.save(); X.scale(d, 1); X.rotate(flap); X.beginPath(); X.moveTo(20, -60); X.quadraticCurveTo(260, -260, 520, -120); X.lineTo(430, -40); X.lineTo(470, 30); X.lineTo(360, 40); X.lineTo(380, 120); X.quadraticCurveTo(200, 80, 30, 120); X.closePath(); X.fill(); X.restore(); }
+    X.beginPath(); X.ellipse(0, 40, 90, 200, 0, 0, 7); X.fill(); X.beginPath(); X.ellipse(0, -150, 80, 70, 0, 0, 7); X.fill();
+    X.fillStyle = '#ff1e1e'; X.shadowColor = '#ff0000'; X.shadowBlur = 45; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(d * 40, -150, 30, 22, d * 0.4, 0, 7); X.fill(); } X.shadowBlur = 0;
+    X.restore(); bigText('MOTHMAN', 1640, '#ff6a6a', out); return;
+  }
+  if (scare.type === 'hat') {                                             // Hand Heart: the Hat Man
+    const lunge = clamp((a - 2.6) / 0.3), flick = a < 2.6 && Math.sin(a * 30) > 0.3; if (a > 2.6 && !scare.s) { scare.s = 1; SFX.sting(1.3); shakeT = T; shakeK = 26; } if (!scare.h && a > 0.1) { scare.h = 1; setTimeout(SFX.heart, 700); setTimeout(SFX.heart, 1300); setTimeout(SFX.heart, 1800); }
+    X.globalAlpha = (flick ? 0.3 : 1) * out; const z = camZ + 15 - ease(clamp(a / 2.6)) * 6 - lunge * 8.3, base = P(0, FY, z), s = base[2], top = P(0, FY + 2.7, z), w = s * 0.32;
+    X.fillStyle = '#030204'; X.beginPath(); X.moveTo(base[0] - w * 0.55, base[1]); X.lineTo(base[0] - w * 0.4, top[1] + s * 0.35); X.lineTo(base[0] + w * 0.4, top[1] + s * 0.35); X.lineTo(base[0] + w * 0.55, base[1]); X.closePath(); X.fill();
+    X.beginPath(); X.ellipse(base[0], top[1] + s * 0.22, s * 0.14, s * 0.17, 0, 0, 7); X.fill();
+    X.beginPath(); X.ellipse(base[0], top[1] + s * 0.08, s * 0.42, s * 0.05, 0, 0, 7); X.fill(); rr(base[0] - s * 0.17, top[1] - s * 0.25, s * 0.34, s * 0.33, s * 0.04); X.fill();
+    X.fillStyle = 'rgba(255,255,255,0.85)'; X.shadowColor = '#fff'; X.shadowBlur = 18; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(base[0] + d * s * 0.055, top[1] + s * 0.2, s * 0.02, s * 0.011, 0, 0, 7); X.fill(); }
+    X.restore(); if (a > 2.6) bigText('THE HAT MAN', 1640, '#ffffff', out); return;
+  }
+  if (scare.type === 'reaper') {                                          // Corgi: the Grim Reaper sends you back to the start
+    const k = ease(clamp(a / 0.6)), swing = clamp((a - 1.4) / 0.5), r = 300 + k * 120; if (a > 1.4 && !scare.s) { scare.s = 1; noise(0.5, 0.4, 3000, 400, 'bandpass'); shakeT = T; shakeK = 28; }
+    X.translate(540, 1050); X.fillStyle = '#08060a'; X.beginPath(); X.moveTo(-r * 1.6, 900); X.quadraticCurveTo(-r * 1.3, -r * 0.4, 0, -r * 1.25); X.quadraticCurveTo(r * 1.3, -r * 0.4, r * 1.6, 900); X.fill();
+    X.fillStyle = '#000'; X.beginPath(); X.ellipse(0, -r * 0.25, r * 0.55, r * 0.68, 0, 0, 7); X.fill();
+    X.fillStyle = '#d8d2c2'; X.beginPath(); X.ellipse(0, -r * 0.3, r * 0.34, r * 0.42, 0, 0, 7); X.fill(); X.fillStyle = '#000'; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(d * r * 0.13, -r * 0.36, r * 0.09, r * 0.11, 0, 0, 7); X.fill(); }
+    X.fillStyle = '#ff2a2a'; X.shadowColor = '#f00'; X.shadowBlur = 20; for (const d of [-1, 1]) { X.beginPath(); X.arc(d * r * 0.13, -r * 0.34, r * 0.025, 0, 7); X.fill(); } X.shadowBlur = 0;
+    X.fillStyle = '#000'; X.beginPath(); X.moveTo(0, -r * 0.22); X.lineTo(-r * 0.04, -r * 0.14); X.lineTo(r * 0.04, -r * 0.14); X.fill(); for (let i = -3; i <= 3; i++) X.fillRect(i * r * 0.06 - r * 0.02, -r * 0.06, r * 0.04, r * 0.08);
+    X.save(); X.rotate(-1.2 + swing * 2.2); X.strokeStyle = '#5a3a22'; X.lineWidth = 22; X.beginPath(); X.moveTo(-r * 0.2, r * 1.2); X.lineTo(r * 0.5, -r * 1.3); X.stroke(); X.fillStyle = '#cfd4da'; X.beginPath(); X.moveTo(r * 0.5, -r * 1.3); X.quadraticCurveTo(r * 1.4, -r * 1.25, r * 1.6, -r * 0.6); X.quadraticCurveTo(r * 1.1, -r * 1.0, r * 0.45, -r * 1.12); X.closePath(); X.fill(); X.restore();
+    X.restore(); bigText(a < 1.4 ? 'THE GRIM REAPER' : 'BACK TO THE START', 1660, '#ff6a6a', out); return;
+  }
+  X.restore();
+}
+function bigText(t, y, col, a) { if (a <= 0) return; X.save(); X.globalAlpha = a; X.textAlign = 'center'; X.font = `900 96px ${FONT}`; X.lineJoin = 'round'; X.lineWidth = 16; X.strokeStyle = '#000'; X.strokeText(t, 540, y, 1000); X.fillStyle = col; X.fillText(t, 540, y, 1000); X.restore(); }
+function giftIcon(k, x, y) { X.save(); X.translate(x, y); X.strokeStyle = '#000'; X.lineWidth = 3; const SKIN = '#ffcfa8';
+  if (k === 'rose') { X.strokeStyle = '#2bb673'; X.lineWidth = 4; X.beginPath(); X.moveTo(0, 2); X.lineTo(2, 22); X.stroke(); X.strokeStyle = '#000'; X.lineWidth = 3; X.fillStyle = '#ff4d5e'; X.beginPath(); X.arc(0, -6, 12, 0, 7); X.fill(); X.stroke(); }
+  else if (k === 'rosa') { X.fillStyle = '#2bb673'; X.beginPath(); X.ellipse(-14, 13, 10, 4.5, 0.6, 0, 7); X.ellipse(14, 13, 10, 4.5, -0.6, 0, 7); X.fill(); X.fillStyle = '#e8243c'; X.beginPath(); X.arc(0, 0, 18, 0, 7); X.fill(); X.stroke(); }
+  else if (k === 'finger heart') { X.fillStyle = SKIN; X.beginPath(); X.ellipse(-5, 8, 6, 14, 0.35, 0, 7); X.fill(); X.stroke(); X.beginPath(); X.ellipse(5, 8, 6, 14, -0.35, 0, 7); X.fill(); X.stroke(); X.fillStyle = '#ff4d6a'; X.beginPath(); X.arc(0, -14, 7, 0, 7); X.fill(); }
+  else if (k === 'doughnut') { X.fillStyle = '#e8a860'; X.beginPath(); X.arc(0, 0, 19, 0, 7); X.fill(); X.stroke(); X.fillStyle = '#ff8ac0'; X.beginPath(); X.arc(0, -1, 15, 0, 7); X.fill(); X.fillStyle = '#14101c'; X.beginPath(); X.arc(0, -1, 5.5, 0, 7); X.fill(); }
+  else if (k === 'hand heart') { X.fillStyle = '#5ab8ff'; X.beginPath(); X.arc(-6, -8, 8, 0, 7); X.arc(6, -8, 8, 0, 7); X.fill(); X.beginPath(); X.moveTo(-14, -4); X.lineTo(14, -4); X.lineTo(0, 10); X.fill(); X.fillStyle = SKIN; X.beginPath(); X.ellipse(-11, 13, 12, 7, 0.4, 0, 7); X.fill(); X.stroke(); X.beginPath(); X.ellipse(11, 13, 12, 7, -0.4, 0, 7); X.fill(); X.stroke(); }
+  else if (k === 'corgi') { X.fillStyle = '#f0a050'; for (const d of [-1, 1]) { X.beginPath(); X.moveTo(d * 7, -12); X.lineTo(d * 16, -24); X.lineTo(d * 17, -6); X.closePath(); X.fill(); X.stroke(); } X.beginPath(); X.arc(0, 0, 16, 0, 7); X.fill(); X.stroke(); X.fillStyle = '#fff'; X.beginPath(); X.ellipse(0, 7, 9, 7, 0, 0, 7); X.fill(); X.fillStyle = '#000'; X.beginPath(); X.arc(-6, -2, 2.4, 0, 7); X.arc(6, -2, 2.4, 0, 7); X.fill(); }
+  X.restore(); }
+/* ---------------- the runner (our MC, seen from behind) ---------------- */
+function grain() { X.fillStyle = 'rgba(255,255,255,0.035)'; for (let i = 0; i < 160; i++) X.fillRect(Math.random() * W, Math.random() * H, 2, 2); X.fillStyle = 'rgba(0,0,0,0.08)'; for (let i = 0; i < 160; i++) X.fillRect(Math.random() * W, Math.random() * H, 2, 2); }
+function knockText() { if (!knock || T - knock.t > 1.6) return; X.save(); X.font = `900 76px ${FONT}`; X.textAlign = 'center'; X.lineWidth = 12; X.strokeStyle = '#000'; const m = knock.from - knock.to, t = `−${m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m'}`, y = 1240 - (T - knock.t) * 60; X.globalAlpha = clamp((1.6 - (T - knock.t)) / 0.4); X.strokeText(t, 540, y); X.fillStyle = RED; X.fillText(t, 540, y); X.restore(); }
+function drawRunner() {
+  const run = speed > 0.2 && !(scare && scare.type !== 'ghost') && !knock, ph = T * (5 + speed * 2.2), sw = run ? Math.sin(ph) : 0, x = 540 + bobX * 0.6, gy = 1500;
+  let jump = 0, fall = 0; if (scare && T - scare.t < 0.6) jump = Math.sin((T - scare.t) / 0.6 * Math.PI) * 60; if (knock) fall = clamp((T - knock.t) / 0.3) * clamp((2.2 - (T - knock.t)) / 0.4);
+  X.save(); X.translate(x, gy - jump - Math.abs(sw) * 10); X.rotate(-fall * 0.5 + sw * 0.03); const s = 1.15; X.scale(s, s);
+  X.fillStyle = 'rgba(0,0,0,0.5)'; X.beginPath(); X.ellipse(0, 10 + jump / s, 85, 18, 0, 0, 7); X.fill();
+  X.lineCap = 'round'; X.lineJoin = 'round';
+  // legs
+  for (const d of [-1, 1]) { const k = sw * d; X.strokeStyle = '#2a3550'; X.lineWidth = 34; X.beginPath(); X.moveTo(d * 26, -150); X.lineTo(d * 30 + k * 18, -75 - Math.max(0, k) * 20); X.lineTo(d * 28 + k * 6, -10 + Math.max(0, k) * -45); X.stroke();
+    X.fillStyle = '#f2f2f2'; X.beginPath(); X.ellipse(d * 28 + k * 6, -2 + Math.max(0, k) * -45, 24, 14, 0, 0, 7); X.fill(); X.fillStyle = RED; X.fillRect(d * 28 + k * 6 - 22, -6 + Math.max(0, k) * -45, 44, 5); }
+  // arms
+  for (const d of [-1, 1]) { const k = -sw * d; X.strokeStyle = '#3a3f4a'; X.lineWidth = 28; X.beginPath(); X.moveTo(d * 62, -300); X.lineTo(d * 82, -235 + k * 20); X.lineTo(d * 70 + k * 10, -175 + k * 30); X.stroke(); X.fillStyle = '#e8b896'; X.beginPath(); X.arc(d * 70 + k * 10, -168 + k * 30, 15, 0, 7); X.fill(); }
+  // hoodie body
+  X.fillStyle = '#3a3f4a'; X.strokeStyle = '#111'; X.lineWidth = 5; X.beginPath(); X.moveTo(-70, -150); X.quadraticCurveTo(-82, -300, -55, -320); X.lineTo(55, -320); X.quadraticCurveTo(82, -300, 70, -150); X.closePath(); X.fill(); X.stroke();
+  X.strokeStyle = '#2c3038'; X.lineWidth = 4; X.beginPath(); X.moveTo(-50, -190); X.lineTo(50, -190); X.stroke();
+  X.fillStyle = '#323640'; X.beginPath(); X.ellipse(0, -318, 58, 22, 0, 0, 7); X.fill();                                  // hood
+  // head from behind: hair, beanie, headphones
+  X.fillStyle = '#2a1c14'; X.beginPath(); X.ellipse(0, -372, 50, 56, 0, 0, 7); X.fill();
+  X.fillStyle = '#c8324a'; X.beginPath(); X.ellipse(0, -398, 54, 40, 0, Math.PI, 0); X.fill(); X.fillRect(-54, -400, 108, 16); X.fillStyle = '#a82638'; X.fillRect(-54, -388, 108, 8);
+  X.strokeStyle = '#18181c'; X.lineWidth = 9; X.beginPath(); X.arc(0, -372, 56, Math.PI * 1.05, Math.PI * 1.95); X.stroke();
+  X.fillStyle = '#18181c'; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(d * 54, -362, 14, 24, 0, 0, 7); X.fill(); }
+  X.restore();
+  if (knock && T - knock.t < 1.6) { X.save(); X.font = `900 70px ${FONT}`; X.textAlign = 'center'; X.lineWidth = 12; X.strokeStyle = '#000'; const t = `−${Math.round(knock.from - knock.to) >= 1000 ? ((knock.from - knock.to) / 1000).toFixed(1) + ' km' : Math.round(knock.from - knock.to) + ' m'}`; const y = 1080 - (T - knock.t) * 60; X.globalAlpha = clamp((1.6 - (T - knock.t)) / 0.4); X.strokeText(t, 540, y); X.fillStyle = RED; X.fillText(t, 540, y); X.restore(); }
+}
+function drawWalkers(glows) {   // the 6 newest commenters run ahead of him with candles
+  const list = recent.map(id => people.get(id)).filter(Boolean);
+  const XS = [-1.3, 1.3, -0.6, 0.65, -1.55, 1.55, -1.0, 1.0, -0.2, 0.3, -1.7, 1.7], ZS = [3.6, 4.0, 5.2, 5.6, 6.8, 7.2, 8.4, 8.8, 9.8, 10.4, 11, 11.6];
+  const items = list.map((p, i) => ({ p, x: XS[i], z: camZ + ZS[i] })).sort((a, b) => b.z - a.z);
+  for (const { p, x, z } of items) {
+    const ph = T * 7 + hash(p.id), bob = Math.abs(Math.sin(ph)) * 0.04 * clamp(speed), q = P(x, FY + bob, z), s = q[2], top = P(x, FY + 0.5 + bob, z), w = s * 0.09, h = q[1] - top[1];
+    X.fillStyle = 'rgba(0,0,0,0.45)'; X.beginPath(); X.ellipse(q[0], q[1], s * 0.18, s * 0.045, 0, 0, 7); X.fill();
+    X.fillStyle = shade(p.col, 0.75); X.strokeStyle = '#000'; X.lineWidth = Math.max(2, s * 0.01);
+    X.beginPath(); X.moveTo(q[0] - w, q[1]); X.quadraticCurveTo(q[0] - w * 1.1, top[1], q[0], top[1]); X.quadraticCurveTo(q[0] + w * 1.1, top[1], q[0] + w, q[1]); X.closePath(); X.fill(); X.stroke();
+    if (p.crown) { X.fillStyle = GOLD; const cx = q[0], cy = top[1]; X.beginPath(); X.moveTo(cx - w * 0.6, cy + 2); X.lineTo(cx - w * 0.7, cy - w * 0.6); X.lineTo(cx - w * 0.25, cy - w * 0.25); X.lineTo(cx, cy - w * 0.75); X.lineTo(cx + w * 0.25, cy - w * 0.25); X.lineTo(cx + w * 0.7, cy - w * 0.6); X.lineTo(cx + w * 0.6, cy + 2); X.closePath(); X.fill(); }
+    const cx = q[0] + w * 1.1, cy = q[1] - h * 0.55; X.fillStyle = p.gold ? GOLD : '#efe6d2'; X.fillRect(cx - s * 0.008, cy, s * 0.016, s * 0.05); X.fillStyle = p.gold ? '#fff2a0' : '#ffbe5a'; X.beginPath(); X.ellipse(cx, cy - s * 0.015, s * 0.01, s * 0.024, 0, 0, 7); X.fill();
+    glows.push([cx, cy - s * 0.02, s * (p.gold ? 1.8 : 1.4), p.gold ? 0.75 : 0.65]); p._sx = q[0]; p._sy = top[1]; p._s = s;
+  }
+  return items;
+}
+function darkness(glows) {
+  const k = (blackout || evOn('blackout')) ? 0 : light / 100, r0 = 40 + 230 * k, r1 = r0 + 330 + 220 * k, cx = VPX + bobX * 2, cy = 1150 + bobY;
+  const g = X.createRadialGradient(cx, cy, r0, cx, cy, r1); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${evOn('blackout') ? 0.99 : 0.965})`); X.fillStyle = g; X.fillRect(0, 0, W, H);
+  { X.save(); X.globalCompositeOperation = 'lighter'; for (const [x, y, r, a] of glows) { if (r < 3) continue; const gg = X.createRadialGradient(x, y, 0, x, y, r); gg.addColorStop(0, `rgba(255,170,80,${a * 0.55})`); gg.addColorStop(1, 'rgba(255,170,80,0)'); X.fillStyle = gg; X.fillRect(x - r, y - r, r * 2, r * 2); } X.restore(); }
+  const fear = clamp((25 - light) / 25); if (fear > 0 && !scare && !blackout) { const e = P(0.1 * Math.sin(T * 0.7), 0.55, camZ + 15 - fear * 8), es = e[2]; X.save(); X.globalAlpha = fear * (0.7 + 0.3 * Math.sin(T * 2)); X.fillStyle = '#ff2a2a'; X.shadowColor = '#ff0000'; X.shadowBlur = 25; for (const d of [-1, 1]) { X.beginPath(); X.ellipse(e[0] + d * es * 0.09, e[1], es * 0.035, es * 0.018, 0, 0, 7); X.fill(); } X.restore(); }
+}
+function nameTags(items) {
+  for (const { p } of items) { if (!p._s) continue; const fs = Math.round(clamp(p._s * 0.06, 13, 24)); X.save(); X.font = `800 ${fs}px ${FONT}`; X.textAlign = 'center'; const tw = X.measureText(p.name).width + 16; X.fillStyle = p.gold ? 'rgba(255,200,58,0.95)' : 'rgba(0,0,0,0.78)'; rr(p._sx - tw / 2, p._sy - fs - 18, tw, fs + 10, (fs + 10) / 2); X.fill(); X.fillStyle = p.gold ? '#000' : '#fff'; X.fillText(p.name, p._sx, p._sy - 15); X.restore(); }
+  items.filter(it => T - it.p.bubbleT < 3.5 && it.p.bubble).sort((a, b) => b.p.bubbleT - a.p.bubbleT).slice(0, 2).forEach(({ p }) => { X.save(); X.font = `700 22px ${FONT}`; const tw = Math.min(300, X.measureText(p.bubble).width) + 24, bx = clamp(p._sx - tw / 2, 16, W - 16 - tw), by = p._sy - 96; X.fillStyle = 'rgba(240,236,226,0.95)'; rr(bx, by, tw, 38, 14); X.fill(); X.fillStyle = '#111'; X.textAlign = 'left'; X.fillText(p.bubble, bx + 12, by + 26, 300); X.restore(); });
+}
+
+/* ---------------- HUD ---------------- */
+const MENU = SHOW_GIFTS ? GIFT_MENU : [];
+function hud() {
+  const g = X.createLinearGradient(0, 0, 0, 640); g.addColorStop(0, 'rgba(0,0,0,0.95)'); g.addColorStop(0.75, 'rgba(0,0,0,0.65)'); g.addColorStop(1, 'rgba(0,0,0,0)'); X.fillStyle = g; X.fillRect(0, 0, W, 640);
+  X.save(); X.textAlign = 'center'; X.lineJoin = 'round';
+  X.globalAlpha = Math.sin(T * 23) > 0.93 ? 0.55 : 1; X.font = `900 60px ${SERIF}`; X.lineWidth = 10; X.strokeStyle = '#000'; X.strokeText('ESCAPE THE HAUNTED HALLWAY', 540, 250, 1010); X.fillStyle = PALE; X.shadowColor = RED; X.shadowBlur = 24; X.fillText('ESCAPE THE HAUNTED HALLWAY', 540, 250, 1010); X.shadowBlur = 0; X.globalAlpha = 1;
+  // distance bar to the exit
+  const k = clamp(S.dist / GOAL); X.fillStyle = 'rgba(20,10,14,0.92)'; rr(70, 276, 940, 70, 35); X.fill(); X.strokeStyle = 'rgba(255,59,78,0.75)'; X.lineWidth = 3; X.stroke();
+  const gr = X.createLinearGradient(80, 0, 1000, 0); gr.addColorStop(0, '#7a1020'); gr.addColorStop(1, '#ffcf5a'); X.fillStyle = gr; rr(78, 284, Math.max(54, 924 * k), 54, 27); X.fill();
+  X.font = `900 34px ${FONT}`; X.lineWidth = 7; X.strokeStyle = '#000'; const dt = `🏃 ${fmtKm(S.dist)}  /  ${GOAL / 1000} km 🚪`; X.strokeText(dt, 540, 323); X.fillStyle = '#fff'; X.fillText(dt, 540, 323);
+  const kmh = (speed * BASE * 3.6).toFixed(1), cpm = cpmNow();
+  X.font = `800 25px ${FONT}`; X.fillStyle = '#fff'; X.fillText(`⚡ ${kmh} km/h   ⏱ ${fmtT(S.runT)}   🏆 Best ${fmtKm(S.best)}   💬 ${cpm}/min`, 540, 382, 1000);
+  bar(160, 398, 760, '🔦 FLASHLIGHT — likes keep it on', light / 100, light < 25 ? RED : '#ffe9a0');
+  X.restore();
+  // big comment banner
+  const pulse = 1 + 0.035 * Math.sin(T * 5); X.save(); X.translate(540, 520); X.scale(pulse, pulse); X.shadowColor = 'rgba(255,59,78,0.8)'; X.shadowBlur = 34; X.fillStyle = '#b3122a'; rr(-500, -58, 1000, 116, 40); X.fill(); X.shadowBlur = 0; X.strokeStyle = '#ffd0d0'; X.lineWidth = 4; X.stroke();
+  X.textAlign = 'center'; X.textBaseline = 'middle'; X.font = `900 58px ${FONT}`; X.lineWidth = 9; X.strokeStyle = '#000'; X.strokeText('💬 COMMENT TO KEEP RUNNING', 0, -12, 960); X.fillStyle = '#fff'; X.fillText('💬 COMMENT TO KEEP RUNNING', 0, -12, 960);
+  X.font = `800 29px ${FONT}`; X.fillStyle = '#ffe2c4'; X.fillText(vote ? 'Two paths! Comment  L  or  R' : 'more chat = faster · gifts scare you back', 0, 36, 940); X.restore(); X.textBaseline = 'alphabetic';
+  // bravest (left)
+  const top3 = Object.values(S.gifters).sort((a, b) => b.c - a.c).slice(0, 3);
+  if (!finished) {
+  X.save(); X.fillStyle = 'rgba(14,8,10,0.8)'; rr(24, 604, 240, 44 + Math.max(1, top3.length) * 26, 16); X.fill(); X.textAlign = 'left'; X.font = `900 18px ${FONT}`; X.fillStyle = '#ff9aa8'; X.fillText('🎁 Top Gifters', 38, 630);
+  X.font = `700 17px ${FONT}`; top3.forEach((b, i) => { X.fillStyle = i === 0 ? GOLD : '#fff'; X.fillText(`${i + 1}. ${b.n}`.slice(0, 16), 38, 656 + i * 26); X.textAlign = 'right'; X.fillStyle = 'rgba(255,255,255,0.6)'; X.fillText(String(b.c), 250, 656 + i * 26); X.textAlign = 'left'; });
+  if (!top3.length) { X.fillStyle = 'rgba(255,255,255,0.55)'; X.fillText('no gifts yet', 38, 656); } X.restore();
+  }
+  // gift menu (right): what each gift does to him
+  if (MENU.length && !blackout && !finished) { const x = 676, y = 604, w = 380, rh = 50, h = MENU.length * rh + 16; X.save(); X.fillStyle = 'rgba(14,8,10,0.9)'; rr(x, y, w, h, 24); X.fill();
+    MENU.forEach((m, i) => { const cy = y + 8 + i * rh + rh / 2, fl = clamp(1 - (T - (m.flash || -99)) / 1.2); if (fl > 0) { X.fillStyle = `rgba(255,59,78,${0.4 * fl})`; rr(x + 8, cy - rh / 2 + 3, w - 16, rh - 6, 14); X.fill(); }
+      giftIcon(m.key, x + 38, cy); X.textAlign = 'left'; X.font = `800 23px ${FONT}`; X.fillStyle = m.fx === 'blackout' ? '#ff6a6a' : '#fff'; X.fillText(m.label, x + 74, cy + 1, 200); X.font = `700 15px ${FONT}`; X.fillStyle = 'rgba(255,255,255,0.55)'; X.fillText(m.name, x + 74, cy + 19);
+      X.textAlign = 'right'; X.font = `900 22px ${FONT}`; X.fillStyle = m.fx === 'blackout' ? '#ff6a6a' : '#ff9a9a'; X.fillText(m.back, x + w - 14, cy + 8); }); X.restore(); }
+  // path vote
+  if (vote && !blackout) { let l = 0, r = 0; for (const c of vote.v.values()) c === 'L' ? l++ : r++; const tot = Math.max(1, l + r), lw = 860 * (l + r ? l / tot : 0.5), left = Math.max(0, vote.end - T);
+    X.save(); X.fillStyle = 'rgba(0,0,0,0.78)'; rr(90, 920, 900, 120, 30); X.fill(); X.fillStyle = '#2a7ab8'; rr(110, 940, Math.max(30, lw), 50, 20); X.fill(); X.fillStyle = '#c8502a'; rr(110 + lw, 940, Math.max(30, 860 - lw), 50, 20); X.fill();
+    X.font = `900 34px ${FONT}`; X.fillStyle = '#fff'; X.textAlign = 'left'; X.fillText(`⬅️ L ${l + r ? Math.round(l / tot * 100) : 0}%`, 126, 978); X.textAlign = 'right'; X.fillText(`${l + r ? Math.round(r / tot * 100) : 0}% R ➡️`, 954, 978);
+    X.textAlign = 'center'; X.font = `800 26px ${FONT}`; X.fillText(`Shortcut or dead end? Comment L or R · ${left.toFixed(0)}s`, 540, 1024); X.restore(); }
+  if (pathMsg && T - pathMsg.t < 3.5 && !blackout && !scare) bigText(pathMsg.text, 1000, pathMsg.good ? '#9bff9b' : '#ff8a8a', clamp((3.5 - (T - pathMsg.t)) / 0.4));
+  if (finished) { const a = T - finished.t; X.save(); X.fillStyle = `rgba(255,236,170,${0.25 * clamp(a)})`; X.fillRect(0, 0, W, H); X.restore(); bigText('🚪 WE ESCAPED! 🎉', 820, '#ffe08a', clamp(a / 0.5)); bigText(`10 km in ${fmtT(finished.time)}`, 930, '#ffffff', clamp((a - 0.5) / 0.5)); }
+  if (!finished) toasts.forEach((t, i) => { const a = T - t.t; if (a > 5) return; X.save(); X.globalAlpha = clamp((5 - a) / 0.5) * clamp(a / 0.2); X.font = `800 22px ${FONT}`; X.textAlign = 'left'; const w = Math.min(620, X.measureText(t.text).width + 32); X.fillStyle = 'rgba(10,6,8,0.88)'; rr(24, 790 + i * 46, w, 38, 19); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 40, 816 + i * 46, 590); X.restore(); });
+  if (needClick) { X.save(); X.font = `800 26px ${FONT}`; X.textAlign = 'center'; X.fillStyle = 'rgba(0,0,0,0.88)'; rr(300, 1830, 480, 50, 25); X.fill(); X.fillStyle = GOLD; X.fillText('🔊 Click here once to turn on the sound', 540, 1864); X.restore(); }
+  if (DEBUG) { X.save(); X.font = `700 22px ${FONT}`; X.fillStyle = wsState === 'connected' ? '#7aff9a' : wsState === 'demo' ? '#ffd84a' : '#ff8a8a'; X.textAlign = 'left'; X.fillText(`● ${wsState}${wsState === 'demo' ? ' mode (fake viewers)' : ''} · ${fpsShown} fps`, 24, 1895); X.restore(); }
+}
+function bar(x, y, w, label, k, col) { X.fillStyle = 'rgba(20,10,14,0.85)'; rr(x, y, w, 40, 20); X.fill(); X.fillStyle = col; rr(x + 5, y + 5, Math.max(20, (w - 10) * k), 30, 15); X.fill(); X.font = `800 21px ${FONT}`; X.textAlign = 'center'; X.lineWidth = 5; X.strokeStyle = '#000'; X.strokeText(label, x + w / 2, y + 27); X.fillStyle = '#fff'; X.fillText(label, x + w / 2, y + 27); }
+
+/* ---------------- demo + keys ---------------- */
+const SYL = ['mika', 'jay', 'ellie', 'noodle', 'sam', 'pixel', 'ria', 'tom', 'zoe', 'leo', 'kai', 'luna', 'ben', 'ivy', 'max', 'nori', 'yuki', 'dani', 'rex', 'coco', 'finn', 'ava', 'milo', 'gigi'];
+const du = () => { const n = pick(SYL) + pick(['', '_22', 'x', '99', '.gg', '07', '.exe', 'zz']); return { id: n, nick: n }; };
+const LINES = ['go go go', 'L', 'R', 'run!!', 'omg', 'faster', 'r', 'l', 'nooo', 'RUN', 'lol', 'behind you', 'left', 'right', 'u got this'];
+function fake(k) { const u = du(); if (k === 'chat') onComment(u, pick(LINES)); if (k === 'L') onComment(u, 'L'); if (k === 'R') onComment(u, 'R'); if (k === 'like') onLike(u, 20);
+  const g = { g1: 0, g2: 1, g3: 2, g4: 3, g5: 4, g6: 5 }[k]; if (g != null) onGift(u, GIFT_MENU[g].name, GIFT_MENU[g].coins); if (k === 'follow') onFollow(u); }
+if (DEMO) setInterval(() => { const r = Math.random(); fake(r < 0.7 ? 'chat' : r < 0.9 ? 'like' : r < 0.93 ? 'g1' : r < 0.95 ? 'follow' : r < 0.965 ? 'g2' : r < 0.975 ? 'g3' : r < 0.98 ? 'g4' : 'chat'); }, 260);
+addEventListener('keydown', (e) => { const k = e.key.toLowerCase(), m = { c: 'chat', a: 'L', d: 'R', l: 'like', '1': 'g1', '2': 'g2', '3': 'g3', '4': 'g4', '5': 'g5', '6': 'g6', x: 'g6', f: 'follow' }; if (m[k]) fake(m[k]); if (k === 'v') say('Voice check. Mika, Sam and 12 others are cheering him on.'); });
+
+/* ---------------- main loop ---------------- */
+let last = performance.now(), fpsShown = 0, fpsCount = 0, fpsT = 0;
+// the knockback happens right after the monster disappears (so its text never covers the monster)
+function frame(now) {
+  requestAnimationFrame(frame); const el = now - last; if (el < 1000 / FPS - 2) return; last = now;
+  const dt = Math.min(0.06, el / 1000); T += dt; fpsCount++; if (T - fpsT > 1) { fpsShown = fpsCount; fpsCount = 0; fpsT = T; }
+  // speed: a normal runner's pace, faster when the chat cheers, slower in the dark
+  impulse = Math.max(0, impulse - dt * 0.6); const cpm = cpmNow();
+  let mult = 1 + Math.min(0.6, cpm * 0.006 + impulse * 0.06); if (light < 15) mult *= 0.75; if (evOn('slime')) mult *= 0.75; if (evOn('rush')) mult *= 1.3; if (evOn('blackout')) mult *= 0.8;
+  let target = mult; if ((scare && scare.push) || knock || blackout || finished) target = 0;   // the likes cat only startles him
+  speed += (target - speed) * Math.min(1, dt * 2.5);
+  if (!finished && !blackout) { S.dist = Math.min(GOAL, S.dist + speed * BASE * dt); S.runT += dt; }
+  camZ += speed * BASE * dt * 1.2;
+  if (knock) { const a = (T - knock.t) / 1.6; if (a >= 1) { S.dist = knock.to; knock = null; } else { const e = ease(a); S.dist = knock.from + (knock.to - knock.from) * e; camZ = knock.z0 - knock.back * e; } }
+  S.best = Math.max(S.best, S.dist);
+  if (!finished && S.dist >= GOAL) { finished = { t: T, time: S.runT }; scares.length = 0; scare = null; vote = null; if (!S.bestTime || S.runT < S.bestTime) S.bestTime = S.runT; SFX.chime(); setTimeout(SFX.chime, 400); say('He escaped the haunted hallway! Ten kilometres! A new run starts soon.', true); }
+  if (finished && T - finished.t > 10) { finished = null; S.dist = 0; S.runT = 0; S.run++; camZ = 0; toast(`🏁 Run #${S.run} starts now!`, '#ffe08a'); save(); }
+  const prevPh = stepPh; stepPh += speed * dt * 2.6; bobY = Math.sin(stepPh * Math.PI) * 8 * clamp(speed); bobX = Math.sin(stepPh * Math.PI / 2) * 5 * clamp(speed); if (Math.floor(prevPh) !== Math.floor(stepPh) && speed > 0.3) SFX.step();
+  if (T - shakeT < 0.5) { const k = (1 - (T - shakeT) / 0.5) * shakeK; bobX += rnd(-k, k); bobY += rnd(-k, k); }
+  light = Math.max(0, light - dt * 1.0);
+  if (light < 25 && !blackout && T - heartT > 1.1) { heartT = T; SFX.heart(); }
+  if (!ev && !finished && T > nextEventAt) { startEvent(); nextEventAt = T + EVENT_EVERY; }
+  if (ev && T > ev.end) ev = null;
+  if (!vote && !blackout && !finished && T > nextVoteAt) startVote();
+  if (vote && T > vote.end) endVote();
+  if (!scare && !blackout && !knock && !finished && scares.length) startScare(scares.shift());
+  X.fillStyle = '#000'; X.fillRect(0, 0, W, H);
+  // first person: on a knockback you fall and get back up
+  let roll = 0, drop = 0; if (knock) { const a = T - knock.t; const down = ease(clamp(a / 0.25)) * clamp((1.8 - a) / 0.5); roll = down * 0.45; drop = down * 330; }
+  X.save(); X.translate(540, 1000); X.rotate(roll); X.translate(-540, -1000 + drop);
+  const glows = []; scene(glows); const items = drawWalkers(glows); darkness(glows); nameTags(items);
+  X.restore();
+  eventTint(); grain(); drawScare(); knockText(); eventBanner(); hud();
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
