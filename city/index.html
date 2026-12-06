@@ -228,7 +228,7 @@ addEventListener('pointerdown', () => { try { AC && AC.resume(); } catch (e) {} 
 /* ---------------- state of the show ---------------- */
 let weather = { type: S.weather, k: 0.55 }, nightK = S.night ? 1 : 0;
 const drops = [], flakes = [], confetti = [], sparks = [], toasts = [], pops = [];
-let fireT = -99, rainbowT = -99, flashT = -99, shakeT = -99, resetAt = 0, nuke = null, nukeCool = 0, pendingMega = [], pendingNukes = [];
+let fireT = -99, rainbowT = -99, flashT = -99, shakeT = -99, resetAt = 0, nuke = null, nukeCool = 0, pendingMega = [], pendingNukes = [], pendingHouses = [];
 const NUKE_ON = Q.get('nuke') !== '0';
 function toast(text, col = '#ffffff') { toasts.unshift({ text, col, t: T }); if (toasts.length > 3) toasts.length = 3; }
 
@@ -628,15 +628,16 @@ function hostCommand(t) {
 }
 function onComment(u, text) {
   text = String(text || '');
-  if (HOSTS.includes(String(u.id).toLowerCase()) && /^\s*!/.test(text)) return hostCommand(text); const p = person(u), wantsHouse = /\bhouses?\b/i.test(text);
+  if (HOSTS.includes(String(u.id).toLowerCase()) && /^\s*!/.test(text)) return hostCommand(text); const p = person(u), wantsHouse = /\b(h+o+u+s+e*s*|home)\b|🏠|🏡/i.test(text);   // also catches typos like housee, hous, hoouse
   if (p.isNew) { p.isNew = false; if (VOICE_ON && !wantsHouse) vq.greet.push(sayName(p)); }
   lastCommenter = p.name; p.bubble = text.replace(/\s+/g, ' ').slice(0, 40); p.bubbleT = T; p.jump = T;
   if (wantsHouse) {
     const have = houseOf(p);
     if (have >= 0 && S.plots[have].ruin) { const b = S.plots[have]; b.ruin = false; b.t = T; SPR.delete(have); pops.push({ i: have, t: T }); dirty = true; focusOn(have, `🏗️ ${p.name} rebuilt their house!`, 3); toast(`🏗️ @${p.name} rebuilt their house!`, '#9be36a'); chord([523, 659, 784]); }
     else if (have >= 0 && cev && cev.type === 'lucky' && !S.plots[have].gold) { S.plots[have].gold = true; SPR.delete(have); dirty = true; pops.push({ i: have, t: T }); focusOn(have, `💰 ${p.name}'s golden roof!`, 3); toast(`💰 @${p.name} got a golden roof!`, '#ffd84a'); chord([988, 1175]); }
-    else if (have >= 0) { if (T - p.lastShow > 15) { p.lastShow = T; focusOn(have, `🏠 ${p.name}'s house`, 3); p.bubble = 'that’s my house!'; } }
-    else if (claimHouse(p) < 0 && !resetAt) toast('🏙️ The city is full!');
+    else if (have >= 0) { if (T - p.lastShow > 6) { p.lastShow = T; focusOn(have, `🏠 ${p.name}'s house`, 3); p.bubble = 'that’s my house!'; p.bubbleT = T; toast(`🏠 @${p.name}, there's your house!`, '#ffe9a8'); } }
+    else if (nuke || resetAt) { if (!pendingHouses.some(q => q.id === p.id)) { pendingHouses.push(p); toast(`🏠 @${p.name} gets a house in the new city!`, '#ffe9a8'); } }
+    else if (claimHouse(p) < 0) toast('🏙️ The city is full!');
   }
   if (!recentNames.includes(p.name)) { recentNames.push(p.name); if (recentNames.length > 20) recentNames.shift(); }
   if (fires.length && /\b(water|h2o)\b|💧/i.test(text) && T - (p.waterT || -9) >= 3) { p.waterT = T; callTruck(p); }   // WATER calls a fire truck (3 s cooldown per viewer)
@@ -1717,6 +1718,7 @@ function frame(now) {
   nightK += ((S.night ? 1 : 0) - nightK) * Math.min(1, dt * 1.5);
   if (resetAt && T > resetAt) { resetAt = 0; wipeCity(); toast(`🏗️ Welcome to City #${S.town}! Comment HOUSE to move in`, YEL); chord([523, 659, 784, 1047]); say('Welcome to a brand new city! Comment house to move in.'); }
   if (pendingNukes.length && !nuke && T > nukeCool && !resetAt) { const q = pendingNukes.shift(); startNuke(q.p, q.name); }
+  else if (pendingHouses.length && !nuke && !resetAt) { const q = pendingHouses.shift(); if (houseOf(q) < 0) claimHouse(q); }
   else if (pendingMega.length && !nuke && !resetAt) { const q = pendingMega.shift(), i = buildMega(q); if (i >= 0) { focusOn(i, `🏙️ ${q.name}'s skyscraper`, 5); toast(`🏙️ @${q.name}'s skyscraper is up in the new city!`, '#9ad8ff'); chord([523, 659, 784, 1047], 0.3); } }
   for (const p of people.values()) personTick(p, dt);
   for (const p of npcs) personTick(p, dt);
