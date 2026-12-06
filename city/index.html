@@ -215,7 +215,7 @@ function speak(text) {
 function voiceTick() {
   if (!VOICE_ON || !voice || needClick || T < speakUntil || speechSynthesis.speaking || speechSynthesis.pending) return;
   if (vq.say.length) return speak(vq.say.shift());
-  if (vq.gift.length) { const g = vq.gift.splice(0); const tail = { newhouse: "Here's your new house.", house: 'Your house just got bigger.', watch: 'Your watchtower is up.', upgrade: 'Your house is getting an upgrade.', tierup: 'Your house just got an upgrade!', another: 'You got another house!' };
+  if (vq.gift.length) { const g = vq.gift.splice(0); const tail = { newhouse: "Here's your new house.", house: 'Your house just got bigger.', watch: 'Your watchtower is up.', upgrade: 'Your house is getting an upgrade.', tierup: 'Your house just got an upgrade!', another: 'You got another house!', fire: 'Uh oh, a house is on fire! Type water to call a firefighter!' };
     return speak(g.length === 1 ? `Thank you for ${g[0].thing}, ${g[0].n}! ${tail[g[0].type] || ''}` : `Thank you for the gifts, ${names(g.map(x => x.n))}! Look at the city grow.`); }
   if (vq.follow.length) { const n = vq.follow.splice(0); return speak(`Thank you for the follow${n.length > 1 ? 's' : ''}, ${names(n)}! ${n.length > 1 ? 'Golden stars for your houses.' : 'Your house gets a golden star.'}`); }
   if (vq.house.length) { const n = vq.house.splice(0); return speak(n.length === 1 ? `Here's your new house, ${n[0]}!` : `New houses for ${names(n)}!`); }
@@ -657,7 +657,7 @@ function onGift(u, gift, coins, count = 1, gid) {
   p.isNew = false; p.jump = T; G.flash = T;
   if (G.nuke) { p.crown = true; if (!NUKE_ON) { toast(`🎁 @${p.name} sent ${name}!`, '#ffe9a8'); return; }   // a Corgi never builds anything: it nukes now, or right after the current nuke
     if (!nuke && T > nukeCool && !resetAt) return startNuke(p, name); pendingNukes.push({ p, name }); toast(`☢️ @${p.name}'s nuke is next!`, '#ffb08a'); return; }
-  if (G.fire) return giftFire(p, count);
+  if (G.fire) { giftFire(p, count); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: 'fire' }); return; }
   if (G.dragon) return startEvent('dragon', p.name);
   if (G.trex) return startEvent('trex', p.name);
   if (G.meteor) return meteorStrike(p, count);
