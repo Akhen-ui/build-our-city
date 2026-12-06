@@ -964,12 +964,25 @@ function drawPerson(p) {
   const x = x0, y = y0 - hop - bob;
   X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(x0, y0, 10, 5, 0, 0, 7); X.fill();
   X.save(); X.translate(x, y);
-  X.fillStyle = p.col; X.strokeStyle = INK; X.lineWidth = 2.5; X.beginPath(); X.moveTo(-9, 0); X.quadraticCurveTo(-11, -27, 0, -28); X.quadraticCurveTo(11, -27, 9, 0); X.closePath(); X.fill(); X.stroke();
-  const sootK = clamp((14 - (T - p.soot)) / 3); if (sootK > 0) { X.fillStyle = `rgba(40,32,40,${0.85 * sootK})`; X.fill(); }
-  X.fillStyle = sootK > .5 ? '#fff' : INK; X.fillRect(-4.5, -19, 2.5, 3.5); X.fillRect(2, -19, 2.5, 3.5);
-  if (p.crown) { X.fillStyle = YEL; X.beginPath(); X.moveTo(-7, -27); X.lineTo(-8, -37); X.lineTo(-3, -32); X.lineTo(0, -39); X.lineTo(3, -32); X.lineTo(8, -37); X.lineTo(7, -27); X.closePath(); X.fill(); X.stroke(); }
-  else if (S.followers[p.id]) { X.fillStyle = GOLD; X.beginPath(); X.arc(0, -31, 4, 0, 7); X.fill(); X.stroke(); }
-  if (weather.type === 'rain' || weather.type === 'storm') { X.fillStyle = [PINK, YEL, BLUE][hash(p.id) % 3]; X.beginPath(); X.moveTo(0, -28); X.lineTo(0, -42); X.stroke(); X.beginPath(); X.arc(0, -40, 15, Math.PI, 0); X.closePath(); X.fill(); X.stroke(); }
+  const hh = hash(p.id), skin = ['#f6d2b4', '#eabd96', '#c98d62', '#8e5a3a'][hh % 4], hair = ['#2a1e18', '#5a3a22', '#8a5a30', '#d9b25e', '#1a1a24', '#b0422e'][(hh >> 3) % 6], pants = ['#2e3a58', '#3a3a44', '#4a3a2a', '#24324a'][(hh >> 6) % 4];
+  const sw = moving ? Math.sin(T * 12 + p.born) : 0, sootK = clamp((14 - (T - p.soot)) / 3), long = (hh >> 9) % 3 === 0;
+  X.strokeStyle = INK; X.lineWidth = 2; X.lineJoin = 'round'; X.lineCap = 'round';
+  // legs
+  X.fillStyle = pants; X.beginPath(); X.rect(-5 + sw * 1.5, -9, 4, 9); X.rect(1 - sw * 1.5, -9, 4, 9); X.fill(); X.stroke();
+  X.fillStyle = '#1e1e26'; X.fillRect(-5.5 + sw * 1.5, -1.5, 5, 2.5); X.fillRect(0.5 - sw * 1.5, -1.5, 5, 2.5);
+  // arms
+  X.strokeStyle = skin; X.lineWidth = 3.2; X.beginPath(); X.moveTo(-7, -17); X.lineTo(-9 - sw * 2, -9); X.moveTo(7, -17); X.lineTo(9 + sw * 2, -9); X.stroke();
+  // shirt
+  X.strokeStyle = INK; X.lineWidth = 2; X.fillStyle = p.col; rr(X, -7.5, -21, 15, 13, 4); X.fill(); X.stroke();
+  // head + hair
+  if (long) { X.fillStyle = hair; rr(X, -7, -31, 14, 14, 5); X.fill(); }
+  X.fillStyle = skin; X.beginPath(); X.arc(0, -26.5, 6.2, 0, 7); X.fill(); X.stroke();
+  X.fillStyle = hair; X.beginPath(); X.arc(0, -27.5, 6.4, Math.PI * 1.05, Math.PI * 1.95); X.closePath(); X.fill();
+  X.fillStyle = sootK > .5 ? '#fff' : INK; X.fillRect(-3, -26.5, 1.8, 2.2); X.fillRect(1.4, -26.5, 1.8, 2.2);
+  if (sootK > 0) { X.fillStyle = `rgba(40,32,40,${0.8 * sootK})`; X.beginPath(); X.arc(0, -26.5, 6.5, 0, 7); X.fill(); rr(X, -7.5, -21, 15, 13, 4); X.fill(); }
+  if (p.crown) { X.fillStyle = YEL; X.beginPath(); X.moveTo(-6, -32); X.lineTo(-7, -41); X.lineTo(-3, -36); X.lineTo(0, -43); X.lineTo(3, -36); X.lineTo(7, -41); X.lineTo(6, -32); X.closePath(); X.fill(); X.stroke(); }
+  else if (S.followers[p.id]) { X.fillStyle = GOLD; X.beginPath(); X.arc(0, -37, 3.5, 0, 7); X.fill(); X.stroke(); }
+  if (weather.type === 'rain' || weather.type === 'storm') { X.strokeStyle = INK; X.lineWidth = 2; X.fillStyle = [PINK, YEL, BLUE][hh % 3]; X.beginPath(); X.moveTo(8, -12); X.lineTo(8, -40); X.stroke(); X.beginPath(); X.arc(8, -40, 14, Math.PI, 0); X.closePath(); X.fill(); X.stroke(); }
   X.restore();
 }
 function pill(text, x, y, font, bg, fg, padX = 10, h = 26) {
@@ -1126,8 +1139,8 @@ function hud() {
 /* ---------------- main loop (30 fps by default to go easy on the laptop) ---------------- */
 let last = performance.now(), acc = 0, fpsShown = 0, fpsCount = 0, fpsT = 0;
 let pruneT = 0;
-function prunePeople() {   // people leave 60 s after their last comment, like or gift
-  if (T - pruneT < 1) return; pruneT = T; for (const [id, q] of people) if (T - q.seen > 60) people.delete(id);
+function prunePeople() {   // people leave 10 minutes after their last comment, like or gift
+  if (T - pruneT < 1) return; pruneT = T; for (const [id, q] of people) if (T - q.seen > 600) people.delete(id);
 }
 function frame(now) {
   requestAnimationFrame(frame);
