@@ -83,7 +83,7 @@ const GIFT_MENU = [
   { key: 'ice cream cone', name: 'Ice Cream Cone', coins: 1, fire: true,   label: 'Start a Fire' },
   { key: 'finger heart', name: 'Finger Heart', coins: 5,   build: 'watch', label: 'Watchtower' },
   { key: 'rosa',         name: 'Rosa',         coins: 10,  build: 'tower', label: 'Clock Tower' },
-  { key: 'doughnut',     name: 'Doughnut',     coins: 30,  build: 'donut', label: 'Donut Tower' },
+  { key: 'doughnut',     name: 'Doughnut',     coins: 30,  meteor: true,   label: 'Meteor' },
   { key: 'hand heart',   name: 'Hand Heart',   coins: 100, build: 'heart', label: 'Skyscraper' },
   { key: 'corgi',        name: 'Corgi',        coins: 299, nuke: true,     label: 'NUKE' }
 ];
@@ -468,6 +468,7 @@ function hostCommand(t) {
   else if (c === 'quake' || c === 'earthquake') startEvent('quake');
   else if (c === 'event') startEvent(pick(GOOD.filter(x => x !== lastGood)));
   else if (c === 'stop') abortEvent();
+  else if (c === 'meteor') meteorStrike(null, 1);
 }
 function onComment(u, text) {
   text = String(text || '');
@@ -497,6 +498,7 @@ function onGift(u, gift, coins, count = 1) {
   p.isNew = false; p.jump = T; G.flash = T;
   if (G.nuke && NUKE_ON && !nuke && T > nukeCool && !resetAt) { p.crown = true; return startNuke(p, name); }
   if (G.fire) return giftFire(p, count);
+  if (G.meteor) return meteorStrike(p, count);
   for (let i = 0; i < 20; i++) sparks.push({ x: rnd(300, 780), y: rnd(1000, 1200), vx: rnd(-200, 200), vy: rnd(-320, -80), t: T, c: [YEL, PINK, TEAL][i % 3] });
   if (G.build === 'house') {
     const r = growHouse(p, Math.min(count, MAXF)); if (!r) { toast(`🎁 @${p.name} sent ${name}!`, '#ffe9a8'); return; }
@@ -531,8 +533,7 @@ function startNuke(p, label) {
 function blast() {
   nuke.blasted = true; shakeT = T; boom(); const [mx, my] = iso(MID, MID);
   for (const k in S.plots) { const i = +k, s = spriteFor(i, S.plots[k]), [wx, wy] = iso(PLOTS[i].gx, PLOTS[i].gy), a = Math.atan2(wy - my, wx - mx); debris.push({ s, x: wx, y: wy, vx: Math.cos(a) * rnd(700, 1300), vy: rnd(-1500, -900), vr: rnd(-5, 5), r: 0, t: T }); }
-  const keep = Object.entries(S.plots).filter(([k, b]) => b.owner).map(([k, b]) => [+k, Object.assign({}, b, { char: false, hidden: false, sparkle: false })]), owners = Object.assign({}, S.owners);
-  wipeCity(); if (keep.length) { S.town--; S.regen = { plots: keep, owners }; save(true); } for (const q of people.values()) { q.soot = T; q.jump = T; }
+  S.regen = null; wipeCity(); for (const q of people.values()) { q.soot = T; q.jump = T; }   // the nuke resets everything: all houses and progress
 }
 function regenCity() {   // after the nuke, every viewer's house (and gift building) grows back
   const r = S.regen; S.regen = null; if (!r) return; SPR.clear();
@@ -855,6 +856,43 @@ function goalPill() {
   X.textAlign = 'right'; X.fillStyle = YEL; X.fillText(`${Math.floor(S.goalLikes || 0).toLocaleString()}/${LIKE_GOAL.toLocaleString()}`, x + w - 18, y + 30); X.restore();
 }
 
+/* ---------------- Doughnut = meteor: smashes a random part of town (never gift towers) ---------------- */
+const meteors = [];
+function meteorStrike(p, count) {
+  if (nuke) return; const ks = Object.keys(S.plots).map(Number);
+  for (let m = 0; m < Math.min(count, 3); m++) {
+    const i = ks.length ? pick(ks) : pick(ORDER), [x, y] = plotCenter(i);
+    meteors.push({ i, x, y, t: T + m * 1.4, by: p ? p.name : null, hit: false });
+  }
+  if (meteors.length) focusOn(meteors[meteors.length - 1].i, '☄️ METEOR INCOMING!', 4 + Math.min(count, 3) * 1.4);
+  toast(`☄️ ${p ? '@' + p.name + ' sent a' : 'A'} meteor!`, '#ffb36a'); say(p ? `${sayName(p)} sent a meteor! Watch out!` : 'A meteor is coming! Watch out!', true);
+  beep(900, 1.2, 'sawtooth', 0.025, -700);
+}
+function meteorHit(m) {
+  m.hit = true; const pc = PLOTS[m.i]; let gone = 0, burnt = 0;
+  for (const k of Object.keys(S.plots)) { const b = S.plots[k], q = PLOTS[k]; if (Math.hypot(q.gx - pc.gx, q.gy - pc.gy) > 2.3 || b.hidden) continue;
+    if (b.type === 'house') { if (!b.char) { b.char = true; burnt++; } }        // viewers' houses only get scorched
+    else if (!b.owner) { delete S.plots[k]; SPR.delete(+k); gone++; }          // likes buildings are smashed; gift towers are never touched
+  }
+  dirty = true; shakeT = T; flashT = T; boom();
+  for (let k = 0; k < 40; k++) { const a = rnd(0, 6.28), sp = rnd(60, 260); evParts.push({ k: k % 3 ? 'dust' : 'flame', x: m.x, y: m.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.5 - 60, t: T, life: rnd(0.8, 1.8) }); }
+  toast(gone || burnt ? `☄️ Meteor hit! ${gone} building${gone === 1 ? '' : 's'} smashed${burnt ? `, ${burnt} house${burnt === 1 ? '' : 's'} scorched` : ''}` : '☄️ The meteor hit an empty lot!', '#ffb36a');
+  react(['WHOA', 'METEOR!!', '😱😱', 'my house!!'], 0.3);
+}
+function drawMeteors() {
+  for (let n = meteors.length - 1; n >= 0; n--) { const m = meteors[n], a = T - m.t; if (a < 0) continue;
+    if (a < 1.2) { const k = a / 1.2, x = m.x + 520 * (1 - k), y = m.y - 1100 * (1 - k);
+      X.save(); X.globalCompositeOperation = 'lighter'; const g = X.createLinearGradient(x, y, x + 260, y - 550); g.addColorStop(0, 'rgba(255,200,80,0.9)'); g.addColorStop(1, 'rgba(255,90,20,0)');
+      X.strokeStyle = g; X.lineWidth = 34; X.lineCap = 'round'; X.beginPath(); X.moveTo(x, y); X.lineTo(x + 260, y - 550); X.stroke();
+      const rg = X.createRadialGradient(x, y, 4, x, y, 70); rg.addColorStop(0, 'rgba(255,255,220,1)'); rg.addColorStop(0.4, 'rgba(255,170,60,0.9)'); rg.addColorStop(1, 'rgba(255,80,20,0)'); X.fillStyle = rg; X.fillRect(x - 70, y - 70, 140, 140); X.restore();
+      X.fillStyle = '#5a4034'; X.strokeStyle = INK; X.lineWidth = 3; X.beginPath(); X.arc(x, y, 24, 0, 7); X.fill(); X.stroke(); }
+    else { if (!m.hit) meteorHit(m); const c = a - 1.2;
+      X.save(); X.fillStyle = `rgba(40,30,26,${0.7 * clamp(1 - c / 8)})`; X.beginPath(); X.ellipse(m.x, m.y + 6, 120, 52, 0, 0, 7); X.fill();
+      if (c < 0.6) { X.globalCompositeOperation = 'lighter'; X.strokeStyle = `rgba(255,200,120,${1 - c / 0.6})`; X.lineWidth = 10; X.beginPath(); X.ellipse(m.x, m.y, 60 + c * 500, 26 + c * 220, 0, 0, 7); X.stroke(); }
+      X.restore(); if (c > 8) meteors.splice(n, 1); }
+  }
+}
+
 /* ---------------- TikFinity connection ---------------- */
 let wsState = 'connecting', sock = null;
 function userOf(d) { const u = d.user || d; const id = String(u.uniqueId || d.uniqueId || u.userId || d.userId || u.nickname || 'viewer'); return { id, nick: u.nickname || d.nickname || id }; }
@@ -952,7 +990,7 @@ function world(dt) {
   for (const p of people.values()) items.push({ d: p.gx + p.gy, f: () => drawPerson(p) });
   items.sort((a, b) => a.d - b.d); for (const it of items) it.f();
   for (let i = pops.length - 1; i >= 0; i--) { const p = pops[i], a = T - p.t; if (a > 0.8) { pops.splice(i, 1); continue; } const [x, y] = plotCenter(p.i); X.save(); X.globalAlpha = 1 - a / 0.8; X.strokeStyle = '#ffffff'; X.lineWidth = 6; X.beginPath(); X.ellipse(x, y, 40 + a * 160, 20 + a * 80, 0, 0, 7); X.stroke(); X.restore(); }
-  drawEventWorld(dt); drawNukeWorld(dt);
+  drawEventWorld(dt); drawMeteors(); drawNukeWorld(dt);
   X.restore();
 }
 function drawBuilding(i, wx, wy) {
