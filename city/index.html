@@ -94,10 +94,10 @@ const SHOW_GIFTS = Q.get('giftmenu') === '1';   // gift list now lives in TikTok
 const MENU_ALL = [{ key: 'follow', label: 'Gold House', sub: 'Follow' }, ...GIFT_MENU.map(g => Object.assign(g, { sub: g.name }))], MENU = SHOW_GIFTS ? MENU_ALL : MENU_ALL.slice(0, 1);
 const GIFT_ALIASES = { donut: 'doughnut', 'ice cream': 'ice cream cone', 'chicken': 'fried chicken', 'chicken leg': 'fried chicken', 'flaming heart': 'flame heart', 'rising star': 'breakthrough star', 'hand heart': 'hand heart', 'finger heart': 'finger heart' };
 let lastGift = '', lastRaw = '';
-function giftFor(name, each) {   // match TikTok's gift name (any case, plural, small spelling differences), else fall back by coin value
+function giftFor(name, each, gid) {   // match TikTok's gift name (any case, plural, small spelling differences), else fall back by coin value
   let n = String(name || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); const n1 = n.replace(/s$/, '');
   const pickN = (x) => GIFT_MENU.find(g => g.key === x) || GIFT_MENU.find(g => g.key === GIFT_ALIASES[x]);
-  const G = pickN(n) || pickN(n1) || GIFT_MENU.find(g => n.includes(g.key)) || GIFT_MENU.find(g => g.key.split(' ').every(w => n.includes(w))) || [...GIFT_MENU].reverse().find(g => !g.fire && !g.dragon && !g.trex && !g.meteor && !g.nuke && each >= g.coins) || GIFT_MENU[0];
+  const G = pickN(n) || pickN(n1) || GIFT_MENU.find(g => n.includes(g.key)) || GIFT_MENU.find(g => g.key.split(' ').every(w => n.includes(w))) || (Number(gid) === 5655 ? GIFT_MENU[0] : null) || (each <= 1 && gid ? GIFT_MENU.find(g => g.key === 'flame heart') : null) || [...GIFT_MENU].reverse().find(g => !g.fire && !g.dragon && !g.trex && !g.meteor && !g.nuke && each >= g.coins) || GIFT_MENU[0];
   lastGift = `${name} (${each}) → ${G.label}`; return G;
 }
 
@@ -651,8 +651,8 @@ function onComment(u, text) {
   addPoints(3); beep(990, 0.05, 'sine', 0.03);
 }
 function onLike(u, n) { S.totalLikes += n; likeQuake = Math.min(1000, likeQuake + n); addPoints(cev && cev.type === 'festival' ? n * 2 : n); weather.k = clamp(weather.k + 0.003 * n); const p = people.get(u.id); if (p) p.jump = T; for (let i = 0; i < Math.min(n, 5); i++) sparks.push({ x: rnd(420, 660), y: rnd(1500, 1600), vx: rnd(-40, 40), vy: rnd(-200, -90), t: T, c: PINK, heart: true }); }
-function onGift(u, gift, coins, count = 1) {
-  const p = person(u), each = Math.max(1, Math.round(coins / count)), G = giftFor(gift, each), name = gift + (count > 1 ? ' x' + count : ''), sn = sayName(p), thing = giftWords(gift, count);
+function onGift(u, gift, coins, count = 1, gid) {
+  const p = person(u), each = Math.max(1, Math.round(coins / count)), G = giftFor(gift, each, gid), name = gift + (count > 1 ? ' x' + count : ''), sn = sayName(p), thing = giftWords(gift, count);
   p.isNew = false; p.jump = T; G.flash = T;
   if (G.nuke) { p.crown = true; if (!NUKE_ON) { toast(`🎁 @${p.name} sent ${name}!`, '#ffe9a8'); return; }   // a Corgi never builds anything: it nukes now, or right after the current nuke
     if (!nuke && T > nukeCool && !resetAt) return startNuke(p, name); pendingNukes.push({ p, name }); toast(`☢️ @${p.name}'s nuke is next!`, '#ffb08a'); return; }
@@ -1420,7 +1420,7 @@ function handle(msg) {
     if (type === 1 && (end === false || end === 0)) return;          // streak still running: count it once at the end
     const n = Math.max(1, Number(d.repeatCount || gg.repeat_count || 1)), dia = Number(d.diamondCount || gd.diamondCount || gg.diamond_count || ext.diamond_count || 1) * n;
     const nm = d.giftName || gd.giftName || gg.name || ext.name || String(d.describe || '').replace(/^sent\s+/i, '') || 'gift';
-    return onGift(userOf(d), nm, dia, n);
+    return onGift(userOf(d), nm, dia, n, d.giftId || gg.gift_id || gd.giftId || gd.id);
   }
   if (ev === 'follow') return onFollow(userOf(d));
   if (ev === 'share') return onShare(userOf(d));
