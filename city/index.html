@@ -228,7 +228,7 @@ addEventListener('pointerdown', () => { try { AC && AC.resume(); } catch (e) {} 
 /* ---------------- state of the show ---------------- */
 let weather = { type: S.weather, k: 0.55 }, nightK = S.night ? 1 : 0;
 const drops = [], flakes = [], confetti = [], sparks = [], toasts = [], pops = [];
-let fireT = -99, rainbowT = -99, flashT = -99, shakeT = -99, resetAt = 0, nuke = null, nukeCool = 0, pendingMega = [];
+let fireT = -99, rainbowT = -99, flashT = -99, shakeT = -99, resetAt = 0, nuke = null, nukeCool = 0, pendingMega = [], pendingNukes = [];
 const NUKE_ON = Q.get('nuke') !== '0';
 function toast(text, col = '#ffffff') { toasts.unshift({ text, col, t: T }); if (toasts.length > 3) toasts.length = 3; }
 
@@ -655,7 +655,7 @@ function onGift(u, gift, coins, count = 1) {
   const p = person(u), each = Math.max(1, Math.round(coins / count)), G = giftFor(gift, each), name = gift + (count > 1 ? ' x' + count : ''), sn = sayName(p), thing = giftWords(gift, count);
   p.isNew = false; p.jump = T; G.flash = T;
   if (G.nuke) { p.crown = true; if (!NUKE_ON) { toast(`🎁 @${p.name} sent ${name}!`, '#ffe9a8'); return; }   // a Corgi never builds anything: it nukes now, or right after the current nuke
-    if (!nuke && T > nukeCool && !resetAt) return startNuke(p, name); pendingMega.push(p); toast(`🏙️ @${p.name} gets a skyscraper in the new city!`, '#9ad8ff'); return; }
+    if (!nuke && T > nukeCool && !resetAt) return startNuke(p, name); pendingNukes.push({ p, name }); toast(`☢️ @${p.name}'s nuke is next!`, '#ffb08a'); return; }
   if (G.fire) return giftFire(p, count);
   if (G.dragon) return startEvent('dragon', p.name);
   if (G.trex) return startEvent('trex', p.name);
@@ -740,7 +740,7 @@ function drawNukeScreen(dt) {
   if (b < 0.9) { X.fillStyle = `rgba(255,255,240,${1 - b / 0.9})`; X.fillRect(0, 0, W, H); }
   if (b > 6.5 && !nuke.rebuildSaid) { nuke.rebuildSaid = true; const back = !!S.regen; regenCity();
     if (back) { toast("🏠 Everyone's houses are growing back!", YEL); say("Don't worry! Everyone's houses are coming back!"); } else { toast(`🏙️ City #${S.town}: let's rebuild!`, YEL); say("The city is gone... Comment house and let's rebuild it together!"); } chord([523, 659, 784, 1047]); }
-  if (b > 9) { nuke = null; nukeCool = T + 12; }
+  if (b > 9) { nuke = null; nukeCool = T + (pendingNukes.length ? 3 : 12); }
 }
 
 /* ---------------- city events ---------------- */
@@ -1715,7 +1715,8 @@ function frame(now) {
   const dt = Math.min(0.06, el / 1000); T += dt; fpsCount++; if (T - fpsT > 1) { fpsShown = fpsCount; fpsCount = 0; fpsT = T; }
   nightK += ((S.night ? 1 : 0) - nightK) * Math.min(1, dt * 1.5);
   if (resetAt && T > resetAt) { resetAt = 0; wipeCity(); toast(`🏗️ Welcome to City #${S.town}! Comment HOUSE to move in`, YEL); chord([523, 659, 784, 1047]); say('Welcome to a brand new city! Comment house to move in.'); }
-  if (pendingMega.length && !nuke && !resetAt) { const q = pendingMega.shift(), i = buildMega(q); if (i >= 0) { focusOn(i, `🏙️ ${q.name}'s skyscraper`, 5); toast(`🏙️ @${q.name}'s skyscraper is up in the new city!`, '#9ad8ff'); chord([523, 659, 784, 1047], 0.3); } }
+  if (pendingNukes.length && !nuke && T > nukeCool && !resetAt) { const q = pendingNukes.shift(); startNuke(q.p, q.name); }
+  else if (pendingMega.length && !nuke && !resetAt) { const q = pendingMega.shift(), i = buildMega(q); if (i >= 0) { focusOn(i, `🏙️ ${q.name}'s skyscraper`, 5); toast(`🏙️ @${q.name}'s skyscraper is up in the new city!`, '#9ad8ff'); chord([523, 659, 784, 1047], 0.3); } }
   for (const p of people.values()) personTick(p, dt);
   for (const p of npcs) personTick(p, dt);
   trafficTick(dt);
