@@ -87,7 +87,7 @@ const GIFT_MENU = [
   { key: 'hand heart',   name: 'Hand Heart',   coins: 100, build: 'heart', label: 'Skyscraper' },
   { key: 'corgi',        name: 'Corgi',        coins: 299, nuke: true,     label: 'NUKE' }
 ];
-const SHOW_GIFTS = Q.get('giftmenu') !== '0';   // ?giftmenu=0 hides the gift rows (when TikFinity's Interaction Slider shows them instead)
+const SHOW_GIFTS = Q.get('giftmenu') === '1';   // gift list now lives in TikTok's own gift popup; ?giftmenu=1 shows it in the game again
 const MENU_ALL = [{ key: 'follow', label: 'Gold House', sub: 'Follow' }, ...GIFT_MENU.map(g => Object.assign(g, { sub: g.name }))], MENU = SHOW_GIFTS ? MENU_ALL : MENU_ALL.slice(0, 1);
 function giftFor(name, each) {
   const n = String(name || '').toLowerCase().trim().replace(/\bdonut\b/, 'doughnut').replace(/s$/, '');
