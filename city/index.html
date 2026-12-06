@@ -496,7 +496,7 @@ function onComment(u, text) {
   }
   addPoints(3); beep(990, 0.05, 'sine', 0.03);
 }
-function onLike(u, n) { S.totalLikes += n; S.goalLikes = (S.goalLikes || 0) + n; if (S.goalLikes >= LIKE_GOAL && !nuke) { S.goalLikes -= LIKE_GOAL; floorParty(); } likeQuake = Math.min(1000, likeQuake + n); addPoints(cev && cev.type === 'festival' ? n * 2 : n); weather.k = clamp(weather.k + 0.003 * n); const p = people.get(u.id); if (p) p.jump = T; for (let i = 0; i < Math.min(n, 5); i++) sparks.push({ x: rnd(420, 660), y: rnd(1500, 1600), vx: rnd(-40, 40), vy: rnd(-200, -90), t: T, c: PINK, heart: true }); }
+function onLike(u, n) { S.totalLikes += n; likeQuake = Math.min(1000, likeQuake + n); addPoints(cev && cev.type === 'festival' ? n * 2 : n); weather.k = clamp(weather.k + 0.003 * n); const p = people.get(u.id); if (p) p.jump = T; for (let i = 0; i < Math.min(n, 5); i++) sparks.push({ x: rnd(420, 660), y: rnd(1500, 1600), vx: rnd(-40, 40), vy: rnd(-200, -90), t: T, c: PINK, heart: true }); }
 function onGift(u, gift, coins, count = 1) {
   const p = person(u), each = Math.max(1, Math.round(coins / count)), G = giftFor(gift, each), name = gift + (count > 1 ? ' x' + count : ''), sn = sayName(p), thing = giftWords(gift, count);
   p.isNew = false; p.jump = T; G.flash = T;
@@ -1315,9 +1315,9 @@ function hud() {
   // likes bar
   const nextT = LIKE_BUILDS[S.likeBuilt % LIKE_BUILDS.length], k = resetAt ? 1 : clamp(S.likePts / needFor(S.likeBuilt));
   X.fillStyle = 'rgba(20,24,38,0.85)'; rr(X, 120, 360, 840, 48, 24); X.fill(); const gr = X.createLinearGradient(120, 0, 960, 0); gr.addColorStop(0, TEAL); gr.addColorStop(1, YEL); X.fillStyle = gr; rr(X, 126, 366, Math.max(36, 828 * k), 36, 18); X.fill();
-  X.font = `800 25px ${FONT}`; X.lineWidth = 6; X.strokeStyle = INK; X.fillStyle = '#ffffff'; const lb = resetAt ? 'City full! New city coming… 🎉' : `Likes build next: ${BUILD[nextT][0]} ${BUILD[nextT][1]}  ${Math.floor(k * 100)}%`; X.strokeText(lb, 540, 393); X.fillText(lb, 540, 393);
+  X.font = `800 25px ${FONT}`; X.lineWidth = 6; X.strokeStyle = INK; X.fillStyle = '#ffffff'; const lb = resetAt ? 'City full! New city coming… 🎉' : `${BUILD[nextT][0]} Next ${BUILD[nextT][1]}: ${Math.floor(S.likePts).toLocaleString()} / ${needFor(S.likeBuilt).toLocaleString()} likes`; X.strokeText(lb, 540, 393); X.fillText(lb, 540, 393);
   X.restore();
-  houseBanner(); eventCard(); goalPill();
+  houseBanner(); eventCard();
   if (!(nuke && T - nuke.t < 3)) {
     toasts.forEach((t, i) => { const a = T - t.t; if (a > 6) return; X.save(); X.globalAlpha = clamp((6 - a) / 0.5) * clamp(a / 0.2); X.font = `800 24px ${FONT}`; X.textAlign = 'left'; const w = Math.min(640, X.measureText(t.text).width + 34);
       X.fillStyle = 'rgba(14,16,26,0.86)'; rr(X, 24, 576 + i * 50, w, 42, 21); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 41, 605 + i * 50, 606); X.restore(); });
