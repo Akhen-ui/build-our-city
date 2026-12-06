@@ -766,7 +766,7 @@ function drawUfo(x, y) {
 function drawEventWorld(dt) {
   const e = cev;
   drawFires();
-  if (e && e.type === 'dragon') { const [x, y] = dragonPos(e); drawDragon(x, y, e.dir); }
+  if (e && e.type === 'dragon') { const [x, y] = dragonPos(e), [, gy] = plotCenter(e.plot); X.save(); X.fillStyle = 'rgba(0,0,0,0.28)'; X.beginPath(); X.ellipse(x - e.dir * 60, gy + 20, 170, 46, 0, 0, 7); X.fill(); X.restore(); drawDragon(x, y, e.dir); }
   if (e && e.type === 'trex' && e.pos) drawRexEvent(e);
   if (e && e.type === 'ufo') {
     const [ux, uy, lift] = ufoPos(e), a = T - e.t;
@@ -786,6 +786,7 @@ function drawEventWorld(dt) {
     if (p.k === 'water') { p.vy += 900 * dt; X.fillStyle = 'rgba(140,210,255,0.9)'; X.beginPath(); X.arc(p.x, p.y, 6, 0, 7); X.fill(); }
     else if (p.k === 'smoke') { X.fillStyle = `rgba(60,58,64,${0.45 * (1 - k)})`; X.beginPath(); X.arc(p.x, p.y, 14 + k * 40, 0, 7); X.fill(); }
     else if (p.k === 'flame') { X.fillStyle = k < .5 ? '#ffe86a' : '#ff7a2a'; X.globalAlpha = 1 - k; X.beginPath(); X.arc(p.x, p.y, 12 + k * 14, 0, 7); X.fill(); X.globalAlpha = 1; }
+    else if (p.k === 'ember') { X.fillStyle = `rgba(255,${160 + Math.floor(80 * (1 - k))},60,${1 - k})`; X.fillRect(p.x - 2, p.y - 2, 4, 4); }
     else if (p.k === 'dust') { X.fillStyle = `rgba(170,150,120,${0.5 * (1 - k)})`; X.beginPath(); X.arc(p.x, p.y, 10 + k * 22, 0, 7); X.fill(); }
   }
   if (evParts.length > 500) evParts.splice(0, evParts.length - 500);
@@ -1000,7 +1001,6 @@ function fireTick(dt) {
   }
 }
 function drawFires() {
-  for (const f of fires) { if (!S.plots[f.i]) continue; const [x, y] = plotTop(f.i), t = trucks.find(t => t.f === f && t.phase === 'spray'); drawFlames(x, y, t ? 1 - clamp((T - t.t) / 5) * 0.85 : 1); }
   for (const t of trucks) { const a = T - t.t; let x, y;
     if (t.phase === 'drive') { const k = ease(clamp(a / 2.5)); x = t.from[0] + (t.to[0] - t.from[0]) * k; y = t.from[1] + (t.to[1] - t.from[1]) * k; }
     else if (t.phase === 'spray') { x = t.to[0]; y = t.to[1]; }
@@ -1069,6 +1069,7 @@ function drawRex(x, y, dir, walk, roar) {   // a big green T-Rex: heavy legs, ti
   const ts = Math.sin(T * 2 + walk) * 14;
   X.fillStyle = body; X.beginPath(); X.moveTo(-60, -200 - bob); X.quadraticCurveTo(-170, -220 - bob + ts * 0.4, -280, -170 + ts); X.quadraticCurveTo(-180, -170 - bob + ts * 0.3, -50, -130 - bob); X.closePath(); X.fill(); X.stroke();
   X.beginPath(); X.ellipse(10, -190 - bob, 108, 70, -0.25, 0, 7); X.fill(); X.stroke();
+  { const sh = X.createLinearGradient(0, -260 - bob, 0, -120 - bob); sh.addColorStop(0, 'rgba(255,255,220,0.22)'); sh.addColorStop(0.45, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(0,0,0,0.28)'); X.fillStyle = sh; X.beginPath(); X.ellipse(10, -190 - bob, 106, 68, -0.25, 0, 7); X.fill(); X.fillStyle = body; }
   X.fillStyle = belly; X.beginPath(); X.ellipse(30, -160 - bob, 70, 34, -0.35, 0, 7); X.fill();
   X.fillStyle = dark; for (let k = 0; k < 6; k++) { X.beginPath(); X.ellipse(-60 + k * 22, -238 - bob + k * 3, 9, 5, 0, 0, 7); X.fill(); }
   X.fillStyle = body; X.beginPath(); X.moveTo(70, -230 - bob); X.quadraticCurveTo(110, -270 - bob, 120, -300 - bob); X.lineTo(160, -280 - bob); X.quadraticCurveTo(140, -220 - bob, 100, -180 - bob); X.closePath(); X.fill(); X.stroke();
@@ -1084,6 +1085,31 @@ function drawRex(x, y, dir, walk, roar) {   // a big green T-Rex: heavy legs, ti
   X.fillStyle = body; X.strokeStyle = '#142010'; X.lineWidth = 4; const arm = Math.sin(T * 6) * 0.3; X.save(); X.translate(78, -170 - bob); X.rotate(0.6 + arm); X.beginPath(); X.moveTo(0, 0); X.lineTo(30, 6); X.lineTo(34, 14); X.lineTo(0, 10); X.closePath(); X.fill(); X.stroke(); X.restore();
   leg(0, body);
   X.restore();
+}
+
+/* ---------------- burning house: flames come out of this house's roof and windows ---------------- */
+function houseFire(i, b, wx, wy, f) {
+  const t = trucks.find(t => t.f === f && t.phase === 'spray'), str = (t ? 1 - clamp((T - t.t) / 5) * 0.85 : 1) * clamp((T - f.t) / 1.5 + 0.3);
+  const P = (u, v, h) => [wx + (u - v) * TW / 2, wy + (u + v) * TH / 2 - h];
+  let z, top, m;
+  if (b.type === 'house') { z = 30 + (b.floors - 1) * 24; m = b.floors >= 4 ? .16 : .2; top = b.floors <= 2 ? z + 30 : z + 16; } else { m = .25; top = bh(b) * 0.92; z = top - 20; }
+  const [cx, cy] = P(.5, .5, (z + top) / 2);
+  X.save(); X.globalCompositeOperation = 'lighter';
+  const g = X.createRadialGradient(cx, cy, 4, cx, cy, 120 * str); g.addColorStop(0, `rgba(255,140,40,${0.55 * str})`); g.addColorStop(1, 'rgba(255,60,10,0)'); X.fillStyle = g; X.fillRect(cx - 130, cy - 130, 260, 260);
+  for (const wg of [P(.5, 1 - m, z * 0.45), P(1 - m, .5, z * 0.45)]) { const g2 = X.createRadialGradient(wg[0], wg[1], 2, wg[0], wg[1], 60); g2.addColorStop(0, `rgba(255,120,30,${0.45 * str})`); g2.addColorStop(1, 'rgba(255,80,20,0)'); X.fillStyle = g2; X.fillRect(wg[0] - 60, wg[1] - 60, 120, 120); }
+  X.restore();
+  let seed = hash('fire' + i); const r = () => ((seed = Math.imul(seed ^ (seed >>> 15), 2246822507) >>> 0) % 1000) / 1000;
+  const tongues = [];
+  for (let k = 0; k < 11; k++) { const u = m + r() * (1 - 2 * m), v = m + r() * (1 - 2 * m), edge = Math.max(Math.abs(u - .5), Math.abs(v - .5)) / (.5 - m), h = z + (top - z) * (1 - edge); tongues.push({ p: P(u, v, h), d: u + v, s: 0.7 + r() * 0.6, ph: r() * 6.28 }); }
+  for (let k = 0; k < 3; k++) { const u = .28 + k * .22; tongues.push({ p: P(u, 1 - m, z * (0.3 + r() * 0.45)), d: u + 1 - m + 0.5, s: 0.45 + r() * 0.3, ph: r() * 6.28 }); }   // out of the left wall's windows
+  for (let k = 0; k < 3; k++) { const v = .28 + k * .22; tongues.push({ p: P(1 - m, v, z * (0.3 + r() * 0.45)), d: 1 - m + v + 0.5, s: 0.45 + r() * 0.3, ph: r() * 6.28 }); }   // out of the right wall's windows
+  for (const [u, v] of [[m, 1 - m], [1 - m, 1 - m], [1 - m, m]]) tongues.push({ p: P(u, v, z * 0.9), d: u + v + 0.6, s: 0.6 + r() * 0.3, ph: r() * 6.28 });   // licking up the corners
+  tongues.sort((a, b2) => a.d - b2.d);
+  for (const q of tongues) { const fl = 0.75 + 0.25 * Math.sin(T * 11 + q.ph) + 0.12 * Math.sin(T * 23 + q.ph * 2), h = (34 + 26 * q.s) * fl * str, w = (9 + 6 * q.s) * Math.max(0.4, str), [x, y] = q.p, sway = Math.sin(T * 6 + q.ph) * 4;
+    if (h < 3) continue; const gr = X.createLinearGradient(0, y, 0, y - h); gr.addColorStop(0, 'rgba(200,30,10,0.95)'); gr.addColorStop(0.35, 'rgba(255,110,20,0.95)'); gr.addColorStop(0.75, 'rgba(255,200,60,0.9)'); gr.addColorStop(1, 'rgba(255,245,180,0.6)');
+    X.fillStyle = gr; X.beginPath(); X.moveTo(x - w, y); X.bezierCurveTo(x - w * 1.1, y - h * 0.45, x - w * 0.3 + sway, y - h * 0.7, x + sway * 1.5, y - h); X.bezierCurveTo(x + w * 0.3 + sway, y - h * 0.7, x + w * 1.1, y - h * 0.45, x + w, y); X.closePath(); X.fill();
+    X.fillStyle = 'rgba(255,250,200,0.7)'; X.beginPath(); X.ellipse(x + sway * 0.5, y - h * 0.22, w * 0.35, h * 0.18, 0, 0, 7); X.fill(); }
+  if (Math.random() < 0.5 * str) { const q = pick(tongues); evParts.push({ k: 'ember', x: q.p[0], y: q.p[1] - 20, vx: rnd(-20, 30), vy: rnd(-120, -70), t: T, life: rnd(0.8, 1.6) }); }
 }
 
 /* ---------------- TikFinity connection ---------------- */
@@ -1209,6 +1235,7 @@ function drawBuilding(i, wx, wy) {
   else if (k > 0.001) { X.save(); X.translate(wx + ox, wy + TH / 2 + oy); if (sk) X.transform(1, 0, sk, 1, 0, 0); X.scale(1, k); X.drawImage(s.c, -s.ax, -s.ay - TH / 2); X.restore(); }
   if (see) X.restore();
   if (b.star && b.type === 'house' && k > 0.9) xmasLights(b, wx + ox, wy + oy, i);
+  if (k > 0.9 && fires.length) { const f = fires.find(f => f.i === i); if (f) houseFire(i, b, wx + ox, wy + oy, f); }
   if (b.sparkle && k > 0.9) { const top = wy + TH / 2 - bh(b) - 10; X.save(); X.globalCompositeOperation = 'lighter'; for (let j = 0; j < 3; j++) { const tw = Math.max(0, Math.sin(T * 3 + j * 2.1 + i)), sx = wx + (j - 1) * 26, sy = top - 12 + ((j * 13) % 20), r = 9 * tw; X.fillStyle = `rgba(200,255,235,${0.9 * tw})`; X.beginPath(); X.moveTo(sx, sy - r); X.lineTo(sx + r * .25, sy - r * .25); X.lineTo(sx + r, sy); X.lineTo(sx + r * .25, sy + r * .25); X.lineTo(sx, sy + r); X.lineTo(sx - r * .25, sy + r * .25); X.lineTo(sx - r, sy); X.lineTo(sx - r * .25, sy - r * .25); X.closePath(); X.fill(); } X.restore(); }
   if (b.type === 'heart') { const [x, y] = [wx, wy + TH / 2 - 350]; X.save(); X.globalCompositeOperation = 'lighter'; const r = 70 + Math.sin(T * 5) * 10, rg = X.createRadialGradient(x, y, 5, x, y, r); rg.addColorStop(0, 'rgba(255,92,138,0.5)'); rg.addColorStop(1, 'rgba(255,92,138,0)'); X.fillStyle = rg; X.fillRect(x - r, y - r, r * 2, r * 2); X.restore(); }
 }
