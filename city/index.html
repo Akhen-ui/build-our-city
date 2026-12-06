@@ -590,11 +590,11 @@ const EV_INFO = {
   aurora: { icon: '✨', title: 'AURORA NIGHT!', sub: 'Comment to make your house sparkle', dur: 45, col: '#8affd2' },
   lucky: { icon: '💰', title: 'LUCKY HOUR!', sub: 'New houses get a golden roof', dur: 45, col: '#ffc83a' },
   fire: { icon: '🔥', title: 'FIRE!', sub: 'Comment WATER 💧 to put it out', dur: 25, col: '#ff8a5a' },
-  dragon: { icon: '🐉', title: 'A DRAGON!', sub: 'Get ready to type WATER 🚒', dur: 7, col: '#ff6a6a' },
+  dragon: { icon: '🐉', title: 'A DRAGON!', sub: 'It burns houses! Type WATER 🚒', dur: 60, col: '#ff6a6a' },
   ufo: { icon: '🛸', title: 'UFO!', sub: 'Aliens are moving a house…', dur: 11, col: '#9ad8ff' },
   tornado: { icon: '🌪️', title: 'TORNADO!', sub: 'Hold on to your hats!', dur: 16, col: '#d0d6e0' },
   quake: { icon: '🌋', title: 'EARTHQUAKE!', sub: 'Everybody hold on!', dur: 9, col: '#ffb36a' },
-  trex: { icon: '🦖', title: 'GIANT T-REX!', sub: 'RUN! It is stomping through the city!', dur: 11, col: '#9be36a' }
+  trex: { icon: '🦖', title: 'GIANT T-REX!', sub: 'RUN! It is stomping through the city!', dur: 60, col: '#9be36a' }
 };
 const GOOD = ['festival', 'balloons', 'aurora', 'lucky'], GOOD_EVERY = Math.max(60, Number(Q.get('every') || 600));
 let cev = null, nextGood = GOOD_EVERY, lastGood = '', evGap = 0, likeQuake = 0, nextShake = 'quake', weatherCD = -99, lastBalloon = -9;
@@ -628,7 +628,7 @@ function startEvent(type, by) {
   else if (type === 'aurora') { e.wasDay = !S.night; if (e.wasDay) setWeather('night', null); say('Look up! The northern lights! Comment to make your house sparkle.'); chord([784, 988, 1175], 0.4); react(['wow', 'so pretty ✨', 'look up!']); }
   else if (type === 'lucky') { say('Lucky hour! Every new house gets a golden roof. Comment house now!'); chord([988, 1175, 1568]); }
   else if (type === 'fire') { cev = null; startFire(e.plot, by); return true; }
-  else if (type === 'dragon') { e.dir = Math.random() < .5 ? 1 : -1; say('A dragon is flying over the city!', true); nz(1.2, 0.07, 500, 'lowpass', 120); beep(110, 1.1, 'sawtooth', 0.03, -60); react(['A DRAGON!', 'RUN!!', '😱', 'is that a dragon?']); }
+  else if (type === 'dragon') { e.dir = Math.random() < .5 ? 1 : -1; const nh = Object.values(S.plots).filter(b => b.type === 'house').length, mx = clamp(3 + Math.floor(nh / 6), 3, 10); e.burns = Math.min(nh, 3 + Math.floor(Math.random() * (mx - 2))); e.burned = 0; e.nextBurn = T + 6; e.breath = null; e.phase = rnd(0, 6.28); say('A dragon is flying over the city!', true); nz(1.2, 0.07, 500, 'lowpass', 120); beep(110, 1.1, 'sawtooth', 0.03, -60); react(['A DRAGON!', 'RUN!!', '😱', 'is that a dragon?']); }
   else if (type === 'ufo') {
     const b = S.plots[e.plot], free = ORDER.filter(i => !S.plots[i]); e.dest = free.length ? pick(free) : e.plot; e.b = b;
     say(b.nick ? `Aliens! They're taking ${clean(b.nick)}'s house!` : 'Aliens! They are taking a house!', true); beep(300, 1.5, 'sine', 0.04, 500); react(['ALIENS!', '👽👽', 'my house?!', 'no way']);
@@ -674,10 +674,11 @@ function eventsTick(dt) {
   if (!cev) return; const e = cev, a = T - e.t;
   if (e.type === 'festival') { if (T - fireT > 4.5) fireT = T; if (Math.random() < dt * 3 && lanterns.length < 40) lanterns.push({ x: rnd(60, W - 60), y: H + 30, vy: rnd(45, 85), p: rnd(0, 6), s: rnd(0.8, 1.25) }); }
   if (e.type === 'balloons' && balloonQ.length && balloons.length < 6 && T - lastBalloon > 2.4 && e.end - T > 6) { lastBalloon = T; const dir = Math.random() < .5 ? 1 : -1; balloons.push({ name: balloonQ.shift(), x: dir > 0 ? -90 : W + 90, y: rnd(1490, 1600), vx: dir * rnd(60, 85), col: pick([PINK, YEL, TEAL, BLUE, '#ff9a4a', '#b48aff']), p: rnd(0, 6) }); }
-  if (e.type === 'dragon') {
-    if (!S.plots[e.plot]) { cev = null; return; }
-    if (a > 3 && a < 5) { const m = dragonMouth(e), [tx, ty] = plotTop(e.plot); for (let k = 0; k < 3; k++) evParts.push({ k: 'flame', x: m[0], y: m[1], vx: (tx - m[0]) / 0.45 + rnd(-60, 60), vy: (ty - m[1]) / 0.45 + rnd(-60, 60), t: T, life: 0.5 }); if (!e.roared) { e.roared = true; nz(2, 0.06, 900, 'lowpass', 200); } }
-    if (T > e.end) { cev = null; evGap = T + 45; dragonBurn(); }
+  if (e.type === 'dragon') {   // flies around the city for a minute, breathing fire on random houses
+    if (e.breath && T - e.breath.t > 1.4) { startFire(e.breath.i, 'dragon', true); e.burned++; toast(`🐉 The dragon set ${bName(S.plots[e.breath.i] || {})} on fire!`, '#ff6a6a'); e.breath = null; }
+    if (!e.breath && e.burned < e.burns && T >= e.nextBurn && a < 52) { const hs = Object.keys(S.plots).map(Number).filter(i => S.plots[i].type === 'house' && !burning(i)); if (hs.length) { e.breath = { i: pick(hs), t: T }; nz(1.4, 0.05, 900, 'lowpass', 200); } e.nextBurn = T + 44 / e.burns; }
+    if (e.breath) { const m = dragonMouth(e), [tx, ty] = plotTop(e.breath.i); for (let k = 0; k < 3; k++) evParts.push({ k: 'flame', x: m[0], y: m[1], vx: (tx - m[0]) / 0.5 + rnd(-50, 50), vy: (ty - m[1]) / 0.5 + rnd(-50, 50), t: T, life: 0.55 }); }
+    if (T > e.end) { cev = null; evGap = T + 45; toast(`🐉 The dragon flew away after burning ${e.burned} houses!`, '#ff6a6a'); }
     return;
   }
   if (e.type === 'trex') rexTick(e, a);
@@ -688,7 +689,7 @@ function eventsTick(dt) {
 }
 function evCam() {   // where the camera looks during an event (null = normal camera)
   const e = cev; if (!e) { if (!fires.length) return null; if (fires.length === 1) { const [x, y] = plotTop(fires[0].i); return { x, y: y + 60, z: 0.9 }; } let sx = 0, sy = 0; for (const f of fires) { const [x, y] = plotCenter(f.i); sx += x; sy += y; } return { x: sx / fires.length, y: sy / fires.length - 60, z: 0.62 }; }
-  if (e.type === 'dragon') { const [x, y] = plotTop(e.plot); return { x, y: y - 60, z: 0.72 }; }
+  if (e.type === 'dragon') return { x: 0, y: MID * TH - 120, z: Math.max(FIT_Z, 0.6) };
   if (e.type === 'ufo') { const [x, y] = ufoPos(e); return { x, y: y + 200, z: 0.72 }; }
   if (e.type === 'tornado' && e.pos) { const [x, y] = iso(...e.pos); return { x, y: y - 160, z: 0.62 }; }
   if (e.type === 'quake') return { x: 0, y: MID * TH - 40, z: FIT_Z };
@@ -698,11 +699,13 @@ function evCam() {   // where the camera looks during an event (null = normal ca
 function quakeK() { if (!cev || cev.type !== 'quake') return 0; const a = T - cev.t; return clamp(a / 0.8) * clamp((cev.end - T) / 1.5); }
 
 /* ---- drawing: inside the camera ---- */
-function dragonPos(e) {   // swoops in on a curve, circles above the target while breathing fire, then climbs away
-  const a = T - e.t, [tx, ty] = plotTop(e.plot), hx = tx - e.dir * 300, hy = ty - 250;
-  if (a < 3) { const k = ease(a / 3); return [hx - e.dir * 1100 * (1 - k), hy - 320 * Math.sin((1 - k) * Math.PI * 0.5) + Math.sin(k * Math.PI) * 60]; }
-  if (a < 5) { const b = a - 3; return [hx + Math.sin(b * 1.6) * 30 * e.dir, hy + Math.sin(b * 3.2) * 18]; }
-  const k = ease((a - 5) / 2); return [hx + e.dir * 1300 * k, hy - 450 * k * k];
+function dragonPos(e) {   // swoops in, circles the city for about a minute, then flies away
+  const a = T - e.t, Rx = 520, Ry = 230, cy0 = MID * TH - 330, w = 0.22, ang = e.phase + a * w * Math.PI * 2 * e.dir;
+  const loop = [Math.cos(ang) * Rx, cy0 + Math.sin(ang) * Ry - Math.sin(a * 1.3) * 25];
+  e.dir = -Math.sin(ang) * e.dir >= 0 ? Math.abs(e.dir) : -Math.abs(e.dir);
+  if (a < 3) { const k = ease(a / 3); return [loop[0] - 1300 * (1 - k), loop[1] - 400 * (1 - k)]; }
+  if (a > 57) { const k = ease((a - 57) / 3); return [loop[0] + 1400 * k * Math.sign(e.dir || 1), loop[1] - 500 * k]; }
+  return loop;
 }
 function dragonMouth(e) { const [x, y] = dragonPos(e); return [x + e.dir * 92 * 1.5, y - 20 * 1.5]; }
 function drawDragon(x, y, dir) {   // a serpent-bodied dragon: wavy spine, two-joint bat wings, glowing eyes
@@ -766,7 +769,7 @@ function drawUfo(x, y) {
 function drawEventWorld(dt) {
   const e = cev;
   drawFires();
-  if (e && e.type === 'dragon') { const [x, y] = dragonPos(e), [, gy] = plotCenter(e.plot); X.save(); X.fillStyle = 'rgba(0,0,0,0.28)'; X.beginPath(); X.ellipse(x - e.dir * 60, gy + 20, 170, 46, 0, 0, 7); X.fill(); X.restore(); drawDragon(x, y, e.dir); }
+  if (e && e.type === 'dragon') { const [x, y] = dragonPos(e), gy = y + 330; X.save(); X.fillStyle = 'rgba(0,0,0,0.22)'; X.beginPath(); X.ellipse(x - e.dir * 60, gy, 160, 42, 0, 0, 7); X.fill(); X.restore(); drawDragon(x, y, e.dir); }
   if (e && e.type === 'trex' && e.pos) drawRexEvent(e);
   if (e && e.type === 'ufo') {
     const [ux, uy, lift] = ufoPos(e), a = T - e.t;
@@ -817,7 +820,7 @@ function eventCard() {
   if (nuke) return; if (!cev && fires.length) return fireCard(); if (!cev) return; const e = cev, x = 24, y = 848, w = 656, h = 92, a = clamp((T - e.t) / 0.4);
   X.save(); X.globalAlpha = a; X.fillStyle = 'rgba(14,16,26,0.9)'; rr(X, x, y, w, h, 24); X.fill(); X.strokeStyle = e.col; X.lineWidth = 3; X.stroke();
   X.textAlign = 'left'; X.font = `900 34px ${FONT}`; X.fillStyle = e.col; X.fillText(`${e.icon} ${e.title}`, x + 22, y + 42, w - 140);
-  const left = Math.max(0, Math.ceil(e.end - T)); X.textAlign = 'right'; X.font = `800 26px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText(`0:${String(left).padStart(2, '0')}`, x + w - 22, y + 40);
+  const left = Math.max(0, Math.ceil(e.end - T)); X.textAlign = 'right'; X.font = `800 26px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText(`${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, x + w - 22, y + 40);
   X.textAlign = 'left'; X.font = `700 22px ${FONT}`; X.fillStyle = '#e8eef8'; X.fillText(e.sub, x + 22, y + 74, w - 44);
   X.fillStyle = 'rgba(255,255,255,0.15)'; X.fillRect(x + 22, y + h - 9, w - 44, 4); X.fillStyle = e.col; X.fillRect(x + 22, y + h - 9, (w - 44) * clamp((e.end - T) / (e.end - e.t)), 4);
   X.restore();
@@ -1030,36 +1033,36 @@ function rexSetup(e) {
   const homes = Object.keys(S.plots).map(Number).filter(i => S.plots[i].type === 'house' && !S.plots[i].hidden);
   if (!homes.length) return false;
   const dens = (i) => homes.filter(j => Math.hypot(PLOTS[j].gx - PLOTS[i].gx, PLOTS[j].gy - PLOTS[i].gy) <= 2.6).length, best = homes.slice().sort(() => Math.random() - 0.5).sort((a, b) => dens(b) - dens(a)).slice(0, 3);
-  const L = PLOTS[pick(best)], dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]], d = dirs.sort((a, b) => Math.hypot(L.gx + a[0] - MID, L.gy + a[1] - MID) - Math.hypot(L.gx + b[0] - MID, L.gy + b[1] - MID))[0];
+  const L = PLOTS[pick(best)], dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]], d = dirs.sort((a, b) => Math.hypot(L.gx + a[0] - MID, L.gy + a[1] - MID) - Math.hypot(L.gx + b[0] - MID, L.gy + b[1] - MID))[0], WALK = 50;
   e.from = [L.gx + .5, L.gy + .5]; e.to = [clamp(L.gx + .5 + d[0] * 2, 0.5, N - .5), clamp(L.gy + .5 + d[1] * 2, 0.5, N - .5)]; e.pos = e.from.slice(); e.face = (d[0] - d[1]) >= 0 ? 1 : -1;
   const seg = [e.to[0] - e.from[0], e.to[1] - e.from[1]], sl = Math.hypot(...seg) || 1;
   const cand = homes.map(i => { const q = PLOTS[i], px = q.gx + .5 - e.from[0], py = q.gy + .5 - e.from[1], t = clamp((px * seg[0] + py * seg[1]) / (sl * sl)), dx = px - seg[0] * t, dy = py - seg[1] * t; return { i, t, d: Math.hypot(dx, dy) }; })
     .filter(c => c.d <= 4.5).sort((a, b) => a.d - b.d);
   const n = Math.min(cand.length, 10 + Math.floor(Math.random() * 6));
-  e.victims = cand.slice(0, n).map(c => ({ i: c.i, at: 1.3 + (c.d < 1.2 && c.t < 0.2 ? 0 : 0.6 + c.t * 5.5) + rnd(0, 0.5), done: false })); e.gone = 0;
+  e.victims = cand.slice(0, n).sort((a, b) => a.t - b.t || a.d - b.d).map((c, k) => ({ i: c.i, at: 1.3 + (k + 0.5) * (WALK / n) + rnd(-1, 1), done: false })); e.gone = 0; e.walk = WALK;
   toast(`🦖 GIANT T-REX${e.by ? ' — by @' + e.by : ''}!`, '#9be36a');
   return true;
 }
 function rexTick(e, a) {
   if (a < 1.3) e.pos = e.from.slice();
-  else if (a < 7.5) { const k = (a - 1.3) / 6.2; e.pos = [e.from[0] + (e.to[0] - e.from[0]) * k, e.from[1] + (e.to[1] - e.from[1]) * k]; }
-  else { const k = ease(clamp((a - 7.5) / 3)), ex = e.to[0] + (e.to[0] - e.from[0]) * 3 * k, ey = e.to[1] + (e.to[1] - e.from[1]) * 3 * k; e.pos = [ex, ey]; }
+  else if (a < 1.3 + e.walk) { const k = (a - 1.3) / e.walk, wob = Math.sin(a * 0.5) * 0.35; e.pos = [e.from[0] + (e.to[0] - e.from[0]) * k + wob * (e.to[1] - e.from[1]) / 2, e.from[1] + (e.to[1] - e.from[1]) * k + wob * (e.to[0] - e.from[0]) / 2]; }
+  else { const k = ease(clamp((a - 1.3 - e.walk) / 3)), ex = e.to[0] + (e.to[0] - e.from[0]) * 3 * k, ey = e.to[1] + (e.to[1] - e.from[1]) * 3 * k; e.pos = [ex, ey]; }
   if (a >= 1.3 && !e.landed) { e.landed = true; shakeT = T; flashT = T; boom(); for (let k = 0; k < 50; k++) { const [x, y] = iso(...e.pos), an = rnd(0, 6.28), sp = rnd(80, 320); evParts.push({ k: 'dust', x, y, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp * 0.5, t: T, life: rnd(1, 2) }); } }
   if (a > 1.8 && !e.roar1) { e.roar1 = true; rexRoar(); }
-  if (a > 5 && !e.roar2) { e.roar2 = true; rexRoar(); }
-  if (a > 1.3 && a < 7.5) { const st = Math.floor((a - 1.3) / 0.62); if (st !== e.step) { e.step = st; shakeT = T; nz(0.5, 0.08, 160, 'lowpass', 50); } }
+  if (a > 1.8 && a < 1.3 + e.walk) { const rr2 = Math.floor((a - 1.8) / 12); if (rr2 !== e.roarN) { e.roarN = rr2; e.roarT = a; if (rr2 > 0) rexRoar(); } }
+  if (a > 1.3 && a < 1.3 + e.walk) { const st = Math.floor((a - 1.3) / 0.9); if (st !== e.step) { e.step = st; shakeT = T; nz(0.5, 0.08, 160, 'lowpass', 50); } }
   for (const v of e.victims) if (!v.done && a >= v.at) { v.done = true; const b = S.plots[v.i]; if (!b || b.type !== 'house') continue;
     const [x, y] = plotCenter(v.i); if (b.owner && S.owners[b.owner] === v.i) delete S.owners[b.owner]; delete S.plots[v.i]; SPR.delete(v.i); fires.splice(0, fires.length, ...fires.filter(f => f.i !== v.i)); e.gone++; dirty = true;
     for (let k = 0; k < 18; k++) { const an = rnd(0, 6.28), sp = rnd(60, 220); evParts.push({ k: k % 4 ? 'dust' : 'flame', x, y: y - 20, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp * 0.5 - 80, t: T, life: rnd(0.8, 1.6) }); } }
-  if (a > 10.5 && !e.reported) { e.reported = true; toast(`🦖 The T-Rex destroyed ${e.gone} house${e.gone === 1 ? '' : 's'}! Comment HOUSE to rebuild`, '#9be36a'); say(`The T-Rex is gone! It destroyed ${e.gone} houses. Comment house to rebuild!`); }
+  if (a > 57 && !e.reported) { e.reported = true; toast(`🦖 The T-Rex destroyed ${e.gone} house${e.gone === 1 ? '' : 's'}! Comment HOUSE to rebuild`, '#9be36a'); say(`The T-Rex is gone! It destroyed ${e.gone} houses. Comment house to rebuild!`); }
 }
 function rexRoar() { nz(2.2, 0.1, 700, 'lowpass', 120); beep(95, 1.8, 'sawtooth', 0.04, -45); beep(140, 1.4, 'sawtooth', 0.025, -60); shakeT = T; }
 function drawRexEvent(e) {
-  const a = T - e.t, [gx, gy] = iso(...e.pos), drop = a < 1.3 ? (1 - ease(a / 1.3)) * 1100 : 0, fade = a > 9 ? clamp(1 - (a - 9) / 1.5) : 1;
+  const a = T - e.t, [gx, gy] = iso(...e.pos), drop = a < 1.3 ? (1 - ease(a / 1.3)) * 1100 : 0, fade = a > 57.5 ? clamp(1 - (a - 57.5) / 2) : 1;
   if (a < 1.3) { X.save(); X.fillStyle = `rgba(0,0,0,${0.15 + 0.35 * (a / 1.3)})`; X.beginPath(); X.ellipse(gx, gy, 60 + 90 * (a / 1.3), 26 + 38 * (a / 1.3), 0, 0, 7); X.fill(); X.restore(); }
-  const roaring = (a > 1.8 && a < 3.4) || (a > 5 && a < 6.6);
-  for (const r0 of [1.8, 5]) { const c = a - r0; if (c > 0 && c < 1.6) { X.save(); X.globalCompositeOperation = 'lighter'; for (let w = 0; w < 3; w++) { const k = (c - w * 0.25) / 1.2; if (k < 0 || k > 1) continue; X.strokeStyle = `rgba(255,240,200,${0.5 * (1 - k)})`; X.lineWidth = 8; X.beginPath(); X.ellipse(gx + e.face * 120, gy - 300, 40 + k * 520, 20 + k * 240, 0, 0, 7); X.stroke(); } X.restore(); } }
-  X.save(); X.globalAlpha = fade; drawRex(gx, gy - drop, e.face, a > 1.3 && a < 10.5 ? (a - 1.3) * 1.6 : 0, roaring); X.restore();
+  const roaring = e.roarT != null && a - e.roarT < 1.6 && a > 1.8;
+  for (const r0 of [e.roarT == null ? -9 : e.roarT]) { const c = a - r0; if (c > 0 && c < 1.6) { X.save(); X.globalCompositeOperation = 'lighter'; for (let w = 0; w < 3; w++) { const k = (c - w * 0.25) / 1.2; if (k < 0 || k > 1) continue; X.strokeStyle = `rgba(255,240,200,${0.5 * (1 - k)})`; X.lineWidth = 8; X.beginPath(); X.ellipse(gx + e.face * 120, gy - 300, 40 + k * 520, 20 + k * 240, 0, 0, 7); X.stroke(); } X.restore(); } }
+  X.save(); X.globalAlpha = fade; drawRex(gx, gy - drop, e.face, a > 1.3 && a < 1.3 + e.walk + 3 ? (a - 1.3) * 1.1 : 0, roaring); X.restore();
 }
 function drawRex(x, y, dir, walk, roar) {   // a big green T-Rex: heavy legs, tiny arms, long balancing tail, jaws that open to roar
   const ph = walk * Math.PI, bob = Math.abs(Math.sin(ph)) * 8, jaw = roar ? 0.5 + Math.sin(T * 30) * 0.05 : 0.08;
@@ -1247,7 +1250,7 @@ function drawBuilding(i, wx, wy) {
 }
 function labels() {   // name signs, name tags and speech bubbles (drawn at normal size on top of the city)
   const z = cam.z, sc = [];
-  for (const k in S.plots) { const b = S.plots[k]; if ((!b.nick && !b.label) || b.hidden || T < b.t || burning(+k) || (cev && cev.type === 'dragon' && cev.plot == k)) continue; const i = +k, [wx, wy] = plotCenter(i), [sx, sy] = toScreen(wx, wy - bh(b) - 14); if (sx < -60 || sx > W + 60 || sy < 560 || sy > H) continue; sc.push({ b, i, sx, sy, d: Math.hypot(sx - CX, sy - CY) - (b.owner && b.type === 'heart' ? 6000 : b.owner && b.type === 'tower' ? 5000 : 0) }); }
+  for (const k in S.plots) { const b = S.plots[k]; if ((!b.nick && !b.label) || b.hidden || T < b.t || burning(+k)) continue; const i = +k, [wx, wy] = plotCenter(i), [sx, sy] = toScreen(wx, wy - bh(b) - 14); if (sx < -60 || sx > W + 60 || sy < 560 || sy > H) continue; sc.push({ b, i, sx, sy, d: Math.hypot(sx - CX, sy - CY) - (b.owner && b.type === 'heart' ? 6000 : b.owner && b.type === 'tower' ? 5000 : 0) }); }
   sc.sort((a, b) => a.d - b.d); const fz = Math.round(13 + 8 * clamp((z - 0.4) / 0.6));
   const placed = [], free = (x, y, w, h) => { if (placed.some(r => Math.abs(r[0] - x) < (r[2] + w) / 2 + 4 && Math.abs(r[1] - y) < (r[3] + h) / 2 + 2)) return false; placed.push([x, y, w, h]); return true; };
   for (const L of sc.slice(0, z > 0.85 ? 14 : 10)) { if (focus && focus.i === L.i) continue; { X.font = `900 ${fz + 8}px ${FONT}`; const big = L.b.owner && L.b.type === 'heart', w = X.measureText((L.b.nick || L.b.label || '') + '      ').width + 28, h = big ? fz + 22 : fz + 14; if (!free(L.sx, big ? L.sy - 6 : L.sy, w, h)) continue; } const gold = L.b.star; if (L.b.owner && L.b.type === 'heart') { pill('💙 ' + L.b.label + ' 💙', L.sx, L.sy - 6, `900 ${fz + 8}px ${FONT}`, 'rgba(30,110,220,0.95)', '#ffffff', 14, fz + 22); continue; } if (L.b.owner && L.b.type === 'tower') { pill('🕰️ ' + L.b.label, L.sx, L.sy, `900 ${fz + 3}px ${FONT}`, 'rgba(120,70,30,0.95)', '#ffe2a8', 11, fz + 14); continue; } pill((gold ? '⭐ ' : '') + (L.b.nick || L.b.label), L.sx, L.sy, `800 ${fz}px ${FONT}`, gold ? 'rgba(255,200,58,0.95)' : 'rgba(14,16,26,0.82)', gold ? INK : '#ffffff', 8, fz + 10); }
