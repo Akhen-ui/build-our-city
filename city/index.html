@@ -194,7 +194,7 @@ let voice = null, speakUntil = 0, lastGreet = -99, needClick = false;
 const vq = { say: [], house: [], follow: [], share: [], gift: [], greet: [] };
 function pickVoice() {
   const vs = speechSynthesis.getVoices(); if (!vs.length) return; const en = vs.filter(v => /^en([-_]|$)/i.test(v.lang));
-  const tests = [v => /natural/i.test(v.name) && /en-US/i.test(v.lang) && /(ava|andrew|aria|jenny|emma|brian)/i.test(v.name), v => /natural/i.test(v.name), v => /google us english/i.test(v.name), v => /zira/i.test(v.name), v => /(aria|jenny|hazel|susan|catherine|linda|heera)/i.test(v.name), v => !/(david|mark|george|james|richard|ravi|sean)/i.test(v.name), () => true];   // female first: LIVE Studio only has the built-in Windows voices, where David (male) is listed first
+  const tests = [v => /andrew/i.test(v.name) && /(natural|online)/i.test(v.name), v => /natural/i.test(v.name) && /en-US/i.test(v.lang) && /(ava|andrew|aria|jenny|emma|brian)/i.test(v.name),   // Andrew = the narrator voice from our videos v => /natural/i.test(v.name), v => /google us english/i.test(v.name), v => /zira/i.test(v.name), v => /(aria|jenny|hazel|susan|catherine|linda|heera)/i.test(v.name), v => !/(david|mark|george|james|richard|ravi|sean)/i.test(v.name), () => true];   // female first: LIVE Studio only has the built-in Windows voices, where David (male) is listed first
   voice = (VOICE_PICK && vs.find(v => v.name.toLowerCase().includes(VOICE_PICK))) || null;
   for (const t of tests) { if (voice) break; voice = en.find(t) || null; } if (!voice) voice = vs[0];
 }
