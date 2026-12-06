@@ -235,7 +235,7 @@ function toast(text, col = '#ffffff') { toasts.unshift({ text, col, t: T }); if 
 /* ---------------- camera: glides around, flies to every new thing ---------------- */
 const CX = 540, CY = 1180, FIT_Z = W / (N * TW) * 0.96;
 const cam = { x: 0, y: MID * TH, z: FIT_Z }, camT = { x: 0, y: MID * TH, z: FIT_Z };
-const focusQ = []; let focus = null, tourT = 0;
+const focusQ = []; let focus = null, tourT = 0, tourP = null, tourZ = 1;
 const plotCenter = (i) => { const b = typeof S !== 'undefined' && S.plots ? S.plots[i] : null; if (b && b.type === 'part' && S.plots[b.of]) return plotCenter(b.of); if (b && b.big) return iso(b.c[0], b.c[1]); return iso(PLOTS[i].gx + .5, PLOTS[i].gy + .5); };
 function focusOn(i, text, dur = 4) { if (i < 0 || i == null) return; focusQ.push({ i, text, dur }); if (focusQ.length > 6) focusQ.splice(0, focusQ.length - 6); }
 function updateCam(dt) {
@@ -244,10 +244,13 @@ function updateCam(dt) {
   if (nuke) Object.assign(camT, { x: 0, y: MID * TH - 60, z: FIT_Z * 0.95 });
   else if (focus) { const [x, y] = plotCenter(focus.i), b = S.plots[focus.i]; Object.assign(camT, { x, y: y - (b ? bh(b) * 0.45 : 30), z: 1.0 }); }
   else if (evCam()) Object.assign(camT, evCam());
-  else if (T > tourT) {
-    tourT = T + rnd(6, 9); const ks = Object.keys(S.plots);
-    if (!ks.length || Math.random() < 0.25) Object.assign(camT, { x: 0, y: MID * TH - 40, z: FIT_Z });
-    else { const i = +pick(ks), [x, y] = plotCenter(i); Object.assign(camT, { x: x + rnd(-120, 120), y: y - 60, z: rnd(0.62, 0.8) }); }
+  else {
+    if (T > tourT) { tourT = T + rnd(6, 9); tourP = null; const ks = Object.keys(S.plots), r = Math.random(), vw = [...people.values()].filter(q => q.mode === 'walk' && q.alpha > .9), nw = npcs.filter(q => q.mode === 'walk' && q.alpha > .9);
+      if (r < .2 || (!ks.length && !vw.length && !nw.length)) Object.assign(camT, { x: 0, y: MID * TH - 40, z: FIT_Z });
+      else if (r < .55 && (vw.length || nw.length)) { tourP = vw.length && Math.random() < .75 ? pick(vw) : pick(nw.length ? nw : vw); tourZ = rnd(1.05, 1.3); }
+      else if (ks.length) { const i = +pick(ks), [x, y] = plotCenter(i), b = S.plots[i]; Object.assign(camT, { x: x + rnd(-60, 60), y: y - Math.min(bh(b) * .4, 160), z: rnd(0.8, 1.05) }); }
+      else Object.assign(camT, { x: 0, y: MID * TH - 40, z: FIT_Z }); }
+    if (tourP) { if (!shown(tourP)) { tourP = null; tourT = 0; } else { const [x, y] = iso(tourP.gx, tourP.gy); Object.assign(camT, { x, y: y - 30, z: tourZ }); } }
   }
   const k = Math.min(1, dt * 1.6); cam.x += (camT.x - cam.x) * k; cam.y += (camT.y - cam.y) * k; cam.z += (camT.z - cam.z) * k;
 }
@@ -268,11 +271,16 @@ function buildGround() {
     if (isRoad(gx) || isRoad(gy)) {
       dia(gx, gy, 0, road);
       g.strokeStyle = mark; g.lineWidth = 3; g.setLineDash([14, 14]);
-      if (isRoad(gx) && isRoad(gy)) { g.setLineDash([]); g.strokeStyle = night ? 'rgba(220,225,240,0.35)' : 'rgba(255,255,255,0.7)'; g.lineWidth = 5; for (let k = 0; k < 4; k++) { const t = .2 + k * .2; g.beginPath(); g.moveTo(...iso(gx + t, gy + .04)); g.lineTo(...iso(gx + t, gy + .16)); g.stroke(); g.beginPath(); g.moveTo(...iso(gx + .04, gy + t)); g.lineTo(...iso(gx + .16, gy + t)); g.stroke(); } }
+      if (isRoad(gx) && isRoad(gy)) { }
       else if (isRoad(gy)) { g.beginPath(); g.moveTo(...iso(gx, gy + .5)); g.lineTo(...iso(gx + 1, gy + .5)); g.stroke(); }
       else { g.beginPath(); g.moveTo(...iso(gx + .5, gy)); g.lineTo(...iso(gx + .5, gy + 1)); g.stroke(); }
       g.setLineDash([]);
     } else { dia(gx, gy, 0, walk); dia(gx, gy, .1, (gx + gy) % 2 ? lawn : lawn2); }
+  }
+  g.strokeStyle = night ? 'rgba(220,225,240,0.38)' : 'rgba(255,255,255,0.8)'; g.lineWidth = 4;   // zebra crossings beside every crossing
+  for (const k of ROADS) for (const r of ROADS) {
+    for (const [a, b] of [[r - .17, r - .01], [r + 1.01, r + 1.17]]) if (a >= 0 && b <= N) for (let t = .12; t < .9; t += .13) { g.beginPath(); g.moveTo(...iso(k + t, a)); g.lineTo(...iso(k + t, b)); g.stroke(); }
+    for (const [a, b] of [[k - .17, k - .01], [k + 1.01, k + 1.17]]) if (a >= 0 && b <= N) for (let t = .12; t < .9; t += .13) { g.beginPath(); g.moveTo(...iso(a, r + t)); g.lineTo(...iso(b, r + t)); g.stroke(); }
   }
   g.strokeStyle = night ? 'rgba(120,140,190,0.35)' : 'rgba(0,0,0,0.25)'; g.lineWidth = 3; g.beginPath(); g.moveTo(...iso(0, 0)); g.lineTo(...R); g.lineTo(...B); g.lineTo(...L); g.closePath(); g.stroke();
   for (const [lx, ly] of LAMPS) {
@@ -434,34 +442,143 @@ const people = new Map(); let lastCommenter = null;
 const BODY_COLS = ['#ff5c8a', '#ffd84a', '#1fb5a8', '#2bb673', '#4aa8ff', '#b48aff', '#ff9a4a', '#ff6ad5', '#5ae0c8', '#a8e05a'];
 const MAX_PEOPLE = 70;
 function nearRoadPoint(gx, gy) { const r = ROADS.reduce((a, v) => Math.abs(v + .5 - gy) < Math.abs(a + .5 - gy) ? v : a, ROADS[0]); return [gx, r + (gy > r ? .85 : .15)]; }
+const SP_O = .08, STEP = BS + 1, XS = [], YS = [];   // sidewalk grid: block corners just off each road
+for (const k of ROADS) { if (k > 0) { XS.push(k - SP_O); YS.push(k - SP_O); } if (k < N - 1) { XS.push(k + 1 + SP_O); YS.push(k + 1 + SP_O); } }
+const nearIdx = (A, v) => A.reduce((bi, a, i) => Math.abs(a - v) < Math.abs(A[bi] - v) ? i : bi, 0);
+const roadBeside = (v) => ROADS.reduce((a, r) => Math.abs(r + .5 - v) < Math.abs(a + .5 - v) ? r : a, ROADS[0]);
+function curbOf(i) {   // for building i: its door, the sidewalk spot in front, and where a car pulls over
+  let b = S.plots[i]; if (b && b.type === 'part' && S.plots[b.of]) { i = b.of; b = S.plots[i]; }
+  let gx = PLOTS[i].gx + .5, gy = PLOTS[i].gy + .5; if (b && b.big) [gx, gy] = b.c;
+  const r0 = Math.floor(gy / STEP) * STEP, c0 = Math.floor(gx / STEP) * STEP;
+  const o = [{ d: gy - r0 - 1, road: { ax: 'x', r: r0, t: gx }, walk: [gx, r0 + 1 + SP_O] }, { d: r0 + STEP - gy, road: { ax: 'x', r: r0 + STEP, t: gx }, walk: [gx, r0 + STEP - SP_O] },
+             { d: gx - c0 - 1, road: { ax: 'y', r: c0, t: gy }, walk: [c0 + 1 + SP_O, gy] }, { d: c0 + STEP - gx, road: { ax: 'y', r: c0 + STEP, t: gy }, walk: [c0 + STEP - SP_O, gy] }];
+  o.sort((a, b2) => a.d - b2.d); return { ...o[0], door: [gx, gy], i };
+}
+function newWalker(id, npc) {
+  const h = hash(id), ix = Math.floor(rnd(0, XS.length)), iy = Math.floor(rnd(0, YS.length));
+  return { id, npc, col: BODY_COLS[h % BODY_COLS.length], hat: h % 4, gx: XS[ix], gy: YS[iy], ix, iy, wp: [], goal: null, after: null, mode: 'walk', alpha: 1, moving: false,
+           seen: npc ? -1e9 : T, born: T, bubble: '', bubbleT: -9, jump: -9, crown: false, heart: -9, soot: -99, speed: rnd(0.5, 0.75), lastShow: -99, idleT: 0 };
+}
+function stepOut(p, i) {   // come out of building i onto the sidewalk, then to the nearest corner
+  if (i == null || !S.plots[i]) { p.mode = 'walk'; p.alpha = 1; p.wp = []; return; }
+  const cb = curbOf(i); p.mode = 'walk'; p.gx = cb.door[0]; p.gy = cb.door[1]; p.alpha = 0;
+  p.ix = nearIdx(XS, cb.walk[0]); p.iy = nearIdx(YS, cb.walk[1]); p.wp = [{ x: cb.walk[0], y: cb.walk[1] }, { x: XS[p.ix], y: YS[p.iy] }];
+}
 function person(u) {
   let p = people.get(u.id);
   if (!p) {
     if (people.size >= MAX_PEOPLE) { let old = null; for (const q of people.values()) if (!q.crown && (!old || q.seen < old.seen)) old = q; if (old) people.delete(old.id); }
-    const h = hash(u.id), hi = S.owners[u.id]; let gx, gy;
-    if (hi != null && PLOTS[hi]) [gx, gy] = nearRoadPoint(PLOTS[hi].gx + .5, PLOTS[hi].gy + .5); else { gx = pick(ROADS) + pick([.15, .85]); gy = rnd(0, N); }
-    p = { id: u.id, nick: u.nick || u.id, name: (u.nick || u.id).slice(0, 16), col: BODY_COLS[h % BODY_COLS.length], hat: h % 4, gx, gy, tx: gx, ty: gy, isNew: true,
-          seen: T, born: T, bubble: '', bubbleT: -9, jump: -9, crown: false, heart: -9, soot: -99, speed: rnd(0.55, 0.85), lastShow: -99 };
+    p = newWalker(u.id, false); Object.assign(p, { nick: u.nick || u.id, name: (u.nick || u.id).slice(0, 16), isNew: true });
+    const hi = S.owners[u.id]; if (hi != null && S.plots[hi]) stepOut(p, hi); else p.alpha = 1;
     people.set(u.id, p);
   }
+  if (p.mode === 'in') p.outT = 0;   // anyone who comments steps back outside so their bubble shows
   p.seen = T; return p;
 }
-function walk(p, dt) {
-  const sp = p.speed * dt * (nuke && T - nuke.t < 3.2 ? 4 : 1), onRow = isRoad(Math.floor(p.gy)), onCol = isRoad(Math.floor(p.gx));
-  const dx = p.tx - p.gx, dy = p.ty - p.gy;
-  if (Math.abs(dx) > .02 && onRow) p.gx += Math.sign(dx) * Math.min(Math.abs(dx), sp);
-  else if (Math.abs(dy) > .02 && onCol) p.gy += Math.sign(dy) * Math.min(Math.abs(dy), sp);
-  else if (Math.abs(dx) > .02 || Math.abs(dy) > .02) { p.gx = p.tx; p.gy = p.ty; }
-  else { const cx = ROADS.indexOf(ROADS.reduce((a, v) => Math.abs(v - p.gx) < Math.abs(a - p.gx) ? v : a)), cy = ROADS.indexOf(ROADS.reduce((a, v) => Math.abs(v - p.gy) < Math.abs(a - p.gy) ? v : a));
-    const nx = ROADS[clamp(cx + Math.round(rnd(-1, 1)), 0, ROADS.length - 1)], ny = ROADS[clamp(cy + Math.round(rnd(-1, 1)), 0, ROADS.length - 1)];
-    p.tx = nx + pick([.15, .85]); p.ty = ny + pick([.15, .85]); }
+const plotsOf = (...types) => Object.keys(S.plots).map(Number).filter(i => types.includes(S.plots[i].type) && !S.plots[i].ruin);
+function enter(p, i, dur) { p.mode = 'in'; p.alpha = 0; p.inside = i; p.outT = T + dur; p.moving = false; }
+function headTo(p, i, then, fade = true) {   // walk the sidewalks to building i, then through its door
+  const cb = curbOf(i); p.goal = { ix: nearIdx(XS, cb.walk[0]), iy: nearIdx(YS, cb.walk[1]),
+    then: () => { p.wp.push({ x: cb.walk[0], y: cb.walk[1] }, fade ? { x: cb.door[0], y: cb.door[1], fade: true } : { x: (cb.walk[0] * 2 + cb.door[0]) / 3, y: (cb.walk[1] * 2 + cb.door[1]) / 3 }); p.after = then; } };
 }
+function planNext(p) {
+  p.moving = false; if (T < p.idleT) return;
+  const active = !p.npc && T - p.seen < 25, r = Math.random(), home = p.npc ? -1 : houseOf(p);
+  if (!active && r < .8) {
+    const offices = plotsOf('office', 'heart'), shops = plotsOf('shop'), parks = plotsOf('park', 'fountain'), q = Math.random();
+    if (home >= 0 && q < .35) return headTo(p, home, () => enter(p, home, rnd(15, 35)));
+    if (offices.length && q < .65) { const i = pick(offices); return headTo(p, i, () => enter(p, i, rnd(15, 35))); }
+    if (shops.length && q < .8) { const i = pick(shops); return headTo(p, i, () => enter(p, i, rnd(8, 16))); }
+    if (parks.length && q < .95) { const i = pick(parks); return headTo(p, i, () => { p.idleT = T + rnd(6, 12); p.goal = { ix: nearIdx(XS, p.gx), iy: nearIdx(YS, p.gy) }; }, false); }
+  }
+  p.goal = { ix: clamp(p.ix + Math.round(rnd(-2, 2)), 0, XS.length - 1), iy: clamp(p.iy + Math.round(rnd(-2, 2)), 0, YS.length - 1) };
+}
+function leaveBuilding(p) {
+  const i = p.inside, home = p.npc ? -1 : houseOf(p); stepOut(p, i);
+  if (i == null || !S.plots[i] || home < 0 || i === home || !['office', 'heart'].includes(S.plots[i].type) || T - p.seen < 25 || Math.random() < .4) return;
+  const a = curbOf(i), b = curbOf(home); if (Math.abs(a.door[0] - b.door[0]) + Math.abs(a.door[1] - b.door[1]) < 7) return;
+  p.wp = [{ x: a.walk[0], y: a.walk[1] }]; p.after = () => {   // done with work: wait at the curb for a taxi home
+    p.mode = 'wait'; p.waitT = T;
+    const ok = callTaxi(a.road, (c) => { p.wp = [{ x: carPos(c)[0], y: carPos(c)[1], fade: true }]; p.mode = 'walk'; p.after = () => { p.mode = 'ride'; p.alpha = 0; }; },
+      (c) => { const hb = curbOf(home); c.taxi.dest = hb.road; c.taxi.stop = (c2) => { p.mode = 'walk'; [p.gx, p.gy] = carPos(c2); p.alpha = 0; p.wp = [{ x: hb.walk[0], y: hb.walk[1] }, { x: hb.door[0], y: hb.door[1], fade: true }]; p.after = () => enter(p, home, rnd(20, 40)); }; c.taxi.arrive = (c2) => { c2.taxi.free = true; }; },
+      () => { const hb = curbOf(home); p.mode = 'walk'; p.alpha = 0; [p.gx, p.gy] = hb.walk; p.wp = [{ x: hb.door[0], y: hb.door[1], fade: true }]; p.after = () => enter(p, home, rnd(20, 40)); });
+    if (!ok) { p.mode = 'walk'; p.ix = nearIdx(XS, p.gx); p.iy = nearIdx(YS, p.gy); p.wp = [{ x: XS[p.ix], y: YS[p.iy] }]; p.after = null; }
+  };
+}
+function personTick(p, dt) {
+  if (p.mode === 'in') { if (T > p.outT) leaveBuilding(p); return; }
+  if (p.mode === 'ride') return;
+  if (p.mode === 'wait') { p.moving = false; if (T - p.waitT > 40) { p.mode = 'walk'; p.ix = nearIdx(XS, p.gx); p.iy = nearIdx(YS, p.gy); p.wp = [{ x: XS[p.ix], y: YS[p.iy] }]; } return; }
+  const sp = p.speed * dt * (nuke && T - nuke.t < 3.2 ? 4 : 1);
+  if (p.wp.length) { const w = p.wp[0], dx = w.x - p.gx, dy = w.y - p.gy, d = Math.hypot(dx, dy); p.moving = true;
+    p.alpha = w.fade ? Math.min(p.alpha, clamp(d / .45)) : Math.min(1, p.alpha + dt * 2.5);
+    if (d <= sp) { p.gx = w.x; p.gy = w.y; p.wp.shift(); if (!p.wp.length && p.after) { const f = p.after; p.after = null; f(); } } else { p.gx += dx / d * sp; p.gy += dy / d * sp; }
+    return; }
+  p.alpha = Math.min(1, p.alpha + dt * 2.5);
+  if (!p.goal) return planNext(p);
+  if (p.ix === p.goal.ix && p.iy === p.goal.iy) { const g = p.goal; p.goal = null; p.moving = false; if (g.then) g.then(); return; }
+  const cand = [], gx = p.goal.ix - p.ix, gy = p.goal.iy - p.iy;
+  if (gx) cand.push(['x', Math.sign(gx), Math.abs(gx)]); if (gy) cand.push(['y', Math.sign(gy), Math.abs(gy)]); cand.sort((a, b) => b[2] - a[2]);
+  for (const [ax, sg] of cand) {
+    const nix = ax === 'x' ? p.ix + sg : p.ix, niy = ax === 'y' ? p.iy + sg : p.iy, a = ax === 'x' ? XS[p.ix] : YS[p.iy], b = ax === 'x' ? XS[nix] : YS[niy];
+    if (Math.abs(a - b) < 1.5) {   // a crosswalk: only cross while the cars on that road have red
+      const k = Math.round(Math.min(a, b) + SP_O), r = roadBeside(ax === 'x' ? YS[p.iy] : XS[p.ix]);
+      if (!(ax === 'x' ? walkOK(k, r, 'x') : walkOK(r, k, 'y'))) continue; }
+    p.wp.push({ x: XS[nix], y: YS[niy] }); p.ix = nix; p.iy = niy; return;
+  }
+  p.moving = false;   // waiting at the curb for the light
+}
+const npcs = []; for (let n = 0; n < 8; n++) npcs.push(newWalker('npc' + n, true));
+const shown = (p) => p.mode !== 'in' && p.mode !== 'ride' && p.alpha > .02;
 
-/* ---------------- cars ---------------- */
-const cars = []; const CAR_COLS = ['#e84a4a', '#f2f2f2', '#3a6ad8', '#ffd84a', '#2bb673', '#1a1a22', '#ff8a3a'];
-function newCar(atEdge) { const dir = Math.random() < .5 ? 1 : -1; return { r: pick(ROADS), ax: Math.random() < .5 ? 'x' : 'y', dir, t: atEdge ? (dir > 0 ? -1 : N + 1) : rnd(0, N), v: rnd(1.1, 2), col: pick(CAR_COLS) }; }
-for (let i = 0; i < 14; i++) cars.push(newCar(false));
-const carPos = (c) => { const lane = c.dir > 0 ? .68 : .32; return c.ax === 'x' ? [c.t, c.r + lane] : [c.r + lane, c.t]; };
+/* ---------------- traffic: stop lights, cars and taxis ---------------- */
+const LANE = (d) => d > 0 ? .7 : .3, CL = .3;
+const sigPh = (x, y) => (T + (x + y) / STEP * 2.3) % 16;   // each crossing runs a 16 s cycle, staggered so traffic flows in waves
+function sig(x, y, ax) { const ph = sigPh(x, y); return ax === 'x' ? (ph < 6 ? 'g' : ph < 7.5 ? 'y' : 'r') : (ph >= 8 && ph < 14 ? 'g' : ph >= 8 && ph < 15.5 ? 'y' : 'r'); }
+function walkOK(x, y, ax) { const ph = sigPh(x, y); return ax === 'x' ? ph < 4.5 : ph >= 8 && ph < 12.5; }
+const SIGNALS = []; for (const x of ROADS) for (const y of ROADS) { if (x > 0 && y > 0) SIGNALS.push([x - .05, y - .05, x, y, 'x']); if (x < N - 1 && y < N - 1) SIGNALS.push([x + 1.05, y + 1.05, x, y, 'y']); }
+const cars = []; const CAR_COLS = ['#e84a4a', '#f2f2f2', '#3a6ad8', '#2bb673', '#1a1a22', '#ff8a3a', '#8a5ad8'], CAR_N = 7;
+function newCar(atEdge, taxi) { const dir = Math.random() < .5 ? 1 : -1, vmax = rnd(1.3, 1.9);
+  return { r: pick(ROADS), ax: Math.random() < .5 ? 'x' : 'y', dir, t: atEdge ? (dir > 0 ? -1.3 : N + 1.3) : pick(ROADS.slice(0, -1)) + rnd(1.4, 3.6), v: atEdge ? vmax * .8 : 0, vmax, col: taxi ? '#ffc928' : pick(CAR_COLS), dk: null, turn: null, taxi: taxi || null }; }
+for (let i = 0; i < CAR_N; i++) cars.push(newCar(false));
+const carPos = (c) => c.ax === 'x' ? [c.t, c.r + LANE(c.dir)] : [c.r + LANE(c.dir), c.t];
+function crossAhead(c) { if (c.dir > 0) { for (const k of ROADS) if (k + 1 > c.t) return k; } else for (let n = ROADS.length - 1; n >= 0; n--) if (ROADS[n] < c.t) return ROADS[n]; return null; }
+const ixy = (c, k) => c.ax === 'x' ? [k, c.r] : [c.r, k];
+function taxiPick(c, k) {   // at a crossing, pick the way that gets closest to the stop
+  const [x, y] = ixy(c, k), D = c.taxi.dest, other = c.ax === 'x' ? 'y' : 'x', [dx, dy] = D.ax === 'x' ? [D.t, D.r] : [D.r, D.t]; let best = null, bc = 1e9;
+  for (const o of [{ ax: c.ax, dir: c.dir }, { ax: c.ax, dir: -c.dir, u: 1 }, { ax: other, dir: 1 }, { ax: other, dir: -1 }]) {
+    const nx = x + (o.ax === 'x' ? o.dir * STEP : 0), ny = y + (o.ax === 'y' ? o.dir * STEP : 0); if (nx < 0 || ny < 0 || nx > N - 1 || ny > N - 1) continue;
+    const road = o.ax === 'x' ? y : x, a = o.ax === 'x' ? x : y, b = o.ax === 'x' ? nx : ny;
+    let cost = (o.ax === D.ax && road === D.r && D.t > Math.min(a, b) + 1 && D.t < Math.max(a, b)) ? -1 : (Math.abs(nx - dx) + Math.abs(ny - dy)) / STEP;
+    cost += (o.u ? 2.5 : 0) + Math.random() * .01; if (cost < bc) { bc = cost; best = o; }
+  }
+  return best;
+}
+function callTaxi(pickup, stop, arrive, abort) {
+  if (cars.filter(c => c.taxi && !c.taxi.free).length >= 2) return false;
+  const c = newCar(true, { dest: pickup, stop, arrive, abort }); c.vmax = 1.7; cars.push(c); return true;
+}
+function carTick(c, dt) {
+  let vt = c.vmax; const k = crossAhead(c), tx = c.taxi && !c.taxi.free ? c.taxi : null;
+  if (k != null) {
+    const [x, y] = ixy(c, k), stopT = c.dir > 0 ? k - .2 - CL - .03 : k + 1.2 + CL + .03, dist = (stopT - c.t) * c.dir;
+    if (c.dk !== k && dist < 1.6) { c.dk = k; c.turn = null;   // decide what to do at this crossing
+      if (tx) { const o = taxiPick(c, k); if (o && !(o.ax === c.ax && o.dir === c.dir)) c.turn = o; }
+      else { const r = Math.random(), other = c.ax === 'x' ? 'y' : 'x'; if (r < .2) c.turn = { ax: other, dir: 1 }; else if (r < .4) c.turn = { ax: other, dir: -1 }; } }
+    if (dist > -0.02) { const st = sig(x, y, c.ax); if (st === 'r' || (st === 'y' && dist > .4)) vt = Math.min(vt, Math.max(0, dist) * 1.8); }
+    if (c.turn && c.dk === k) { vt = Math.min(vt, 1.0); const sw = c.turn.ax === c.ax ? k + .5 : k + LANE(c.turn.dir);
+      if ((c.t - sw) * c.dir >= 0) { if (c.turn.ax === c.ax) c.dir = -c.dir; else { const nt = c.r + LANE(c.dir), old = c.r; c.ax = c.turn.ax; c.r = k; c.dir = c.turn.dir; c.t = nt; c.dk = old; } c.turn = null; } }
+  }
+  if (tx) { const D = tx.dest; if (c.ax === D.ax && c.r === D.r) { const dd = (D.t - c.t) * c.dir, kk = crossAhead(c);
+    if (dd > -0.05 && (kk == null || (c.dir > 0 ? D.t < kk : D.t > kk + 1))) { vt = Math.min(vt, Math.max(0, dd) * 1.5);
+      if (dd < .08 && c.v < .1) { c.v = 0; if (!tx.waitT) { tx.waitT = T; if (tx.stop) { const f = tx.stop; tx.stop = null; f(c); } } if (T - tx.waitT > 1.8) { tx.waitT = 0; const f = tx.arrive; tx.arrive = null; if (f) f(c); else tx.free = true; c.dk = null; c.turn = null; } return; } } } }
+  for (const o of cars) if (o !== c && o.ax === c.ax && o.r === c.r && o.dir === c.dir) { const g = (o.t - c.t) * c.dir; if (g > 0 && g < 2.2) vt = Math.min(vt, Math.max(0, g - 2 * CL - .2) * 1.6); }
+  c.v += clamp(vt - c.v, -5 * dt, 1.3 * dt); c.t += c.dir * c.v * dt;
+}
+function trafficTick(dt) {
+  for (let n = cars.length - 1; n >= 0; n--) { const c = cars[n]; carTick(c, dt);
+    if (c.t < -1.7 || c.t > N + 1.7) { if (c.taxi) { if (!c.taxi.free && c.taxi.abort) c.taxi.abort(); cars.splice(n, 1); } else cars[n] = newCar(true); } }
+}
 
 /* ---------------- events from TikTok ---------------- */
 const WEATHER = { sun: { icon: '☀️', label: 'Clear' }, rain: { icon: '🌧️', label: 'Rain' }, snow: { icon: '❄️', label: 'Snow' }, storm: { icon: '⛈️', label: 'Storm' }, wind: { icon: '🌬️', label: 'Windy' }, fall: { icon: '🍂', label: 'Autumn' } };
@@ -1283,18 +1400,26 @@ function sky() {
   X.fillStyle = g; X.fillRect(0, 0, W, H);
   if (nightK > 0.05) { X.fillStyle = '#ffffff'; for (const [x, y, s, p] of STARS) { X.globalAlpha = nightK * (0.4 + 0.6 * Math.abs(Math.sin(T * 1.5 + p))) * (1 - grey); X.fillRect(x, y, s, s); } X.globalAlpha = 1; }
 }
+function drawSignal(s) {   // a stop light on the corner
+  const [x, y] = iso(s[0], s[1]), st = sig(s[2], s[3], s[4]);
+  X.fillStyle = 'rgba(0,0,0,0.25)'; X.beginPath(); X.ellipse(x, y, 6, 3, 0, 0, 7); X.fill();
+  X.strokeStyle = '#1a1e28'; X.lineWidth = 3; X.beginPath(); X.moveTo(x, y); X.lineTo(x, y - 40); X.stroke(); X.fillStyle = '#1a1e28'; rr(X, x - 6.5, y - 68, 13, 30, 4); X.fill();
+  [['r', '#ff3b30'], ['y', '#ffcc00'], ['g', '#34e05a']].forEach(([k, col], n) => { const on = st === k, cy = y - 62 + n * 9; X.fillStyle = on ? col : 'rgba(255,255,255,0.13)'; X.beginPath(); X.arc(x, cy, 3.3, 0, 7); X.fill();
+    if (on) { X.save(); X.globalCompositeOperation = 'lighter'; const g = X.createRadialGradient(x, cy, 0, x, cy, 13); g.addColorStop(0, col + '88'); g.addColorStop(1, col + '00'); X.fillStyle = g; X.fillRect(x - 13, cy - 13, 26, 26); X.restore(); } });
+}
 function drawCar(c) {
-  const [gx, gy] = carPos(c), L = .2, Wd = .1, ax = c.ax === 'x', f = c.dir;
+  const [gx, gy] = carPos(c), L = CL, Wd = .14, ax = c.ax === 'x', f = c.dir;
   const corners = ax ? [[gx - L, gy - Wd], [gx + L, gy - Wd], [gx + L, gy + Wd], [gx - L, gy + Wd]] : [[gx - Wd, gy - L], [gx + Wd, gy - L], [gx + Wd, gy + L], [gx - Wd, gy + L]];
-  const P = corners.map(([a, b]) => iso(a, b)), hgt = 12, up = (p) => [p[0], p[1] - hgt];
+  const P = corners.map(([a, b]) => iso(a, b)), hgt = 15, up = (p) => [p[0], p[1] - hgt];
   X.strokeStyle = 'rgba(8,10,18,0.6)'; X.lineWidth = 1.5;
   const poly = (pts, col) => { X.beginPath(); X.moveTo(...pts[0]); for (const p of pts.slice(1)) X.lineTo(...p); X.closePath(); X.fillStyle = col; X.fill(); X.stroke(); };
   poly([P[3], P[2], up(P[2]), up(P[3])], shade(c.col, .7)); poly([P[2], P[1], up(P[1]), up(P[2])], shade(c.col, .5)); poly(P.map(up), c.col);
-  const cab = corners.map(([a, b]) => [gx + (a - gx) * .55, gy + (b - gy) * .7]).map(([a, b]) => up(iso(a, b))); poly(cab.map(p => [p[0], p[1] - 6]), nightK > .5 ? '#2a3448' : '#9ccbe8');
+  const cab = corners.map(([a, b]) => [gx + (a - gx) * .55, gy + (b - gy) * .7]).map(([a, b]) => up(iso(a, b))); poly(cab.map(p => [p[0], p[1] - 7]), nightK > .5 ? '#2a3448' : '#9ccbe8');
+  if (c.taxi) { const [tx, ty] = up(iso(gx, gy)); X.fillStyle = '#1a1a22'; X.fillRect(tx - 8, ty - 15, 16, 6); X.fillStyle = '#fff3a0'; X.fillRect(tx - 6, ty - 14, 12, 4); }
   if (nightK > 0.4) { const head = iso(ax ? gx + f * (L + .3) : gx, ax ? gy : gy + f * (L + .3)); X.save(); X.globalCompositeOperation = 'lighter'; const rg = X.createRadialGradient(head[0], head[1], 2, head[0], head[1], 46); rg.addColorStop(0, 'rgba(255,240,190,0.5)'); rg.addColorStop(1, 'rgba(255,240,190,0)'); X.fillStyle = rg; X.beginPath(); X.ellipse(head[0], head[1], 46, 24, 0, 0, 7); X.fill(); X.restore(); }
 }
 function drawPerson(p) {
-  const [x0, y0] = iso(p.gx, p.gy), hop = T - p.jump < 0.5 ? Math.sin((T - p.jump) / 0.5 * Math.PI) * 14 : 0, moving = Math.abs(p.tx - p.gx) + Math.abs(p.ty - p.gy) > .03, bob = moving ? Math.abs(Math.sin(T * 10 + p.born)) * 3 : 0;
+  const [x0, y0] = iso(p.gx, p.gy), hop = T - p.jump < 0.5 ? Math.sin((T - p.jump) / 0.5 * Math.PI) * 14 : 0, moving = p.moving, bob = moving ? Math.abs(Math.sin(T * 10 + p.born)) * 3 : 0;
   const x = x0, y = y0 - hop - bob;
   X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(x0, y0, 10, 5, 0, 0, 7); X.fill();
   X.save(); X.translate(x, y);
@@ -1334,7 +1459,8 @@ function world(dt) {
   const items = [];
   for (const k in S.plots) { const i = +k, pl = PLOTS[i], [wx, wy] = iso(pl.gx, pl.gy); if (S.plots[k].hidden || S.plots[k].type === 'part' || wx < vx0 - 200 || wx > vx1 + 200 || wy < vy0 || wy > vy1 + 300) continue; items.push({ d: pl.gx + pl.gy + 1.6, f: () => drawBuilding(i, wx, wy) }); }
   for (const c of cars) { const [gx, gy] = carPos(c), al = clamp(Math.min(c.t, N - c.t) / 0.9 + 1); if (al <= 0.01) continue; items.push({ d: gx + gy, f: () => { X.save(); X.globalAlpha = al; drawCar(c); X.restore(); } }); }
-  for (const p of people.values()) items.push({ d: p.gx + p.gy, f: () => drawPerson(p) });
+  for (const p of [...people.values(), ...npcs]) if (shown(p)) items.push({ d: p.gx + p.gy, f: () => { X.save(); X.globalAlpha = p.alpha; drawPerson(p); X.restore(); } });
+  for (const s2 of SIGNALS) items.push({ d: s2[0] + s2[1], f: () => drawSignal(s2) });
   items.sort((a, b) => a.d - b.d); for (const it of items) it.f();
   for (let i = pops.length - 1; i >= 0; i--) { const p = pops[i], a = T - p.t; if (a > 0.8) { pops.splice(i, 1); continue; } const [x, y] = plotCenter(p.i); X.save(); X.globalAlpha = 1 - a / 0.8; X.strokeStyle = '#ffffff'; X.lineWidth = 6; X.beginPath(); X.ellipse(x, y, 40 + a * 160, 20 + a * 80, 0, 0, 7); X.stroke(); X.restore(); }
   drawTowerFx(); drawEventWorld(dt); drawMeteors(); drawNukeWorld(dt);
@@ -1362,11 +1488,11 @@ function labels() {   // name signs, name tags and speech bubbles (drawn at norm
   const placed = [], free = (x, y, w, h) => { if (placed.some(r => Math.abs(r[0] - x) < (r[2] + w) / 2 + 4 && Math.abs(r[1] - y) < (r[3] + h) / 2 + 2)) return false; placed.push([x, y, w, h]); return true; };
   for (const L of sc.slice(0, z > 0.85 ? 14 : 10)) { if (focus && focus.i === L.i) continue; { X.font = `900 ${fz + 8}px ${FONT}`; const big = L.b.owner && L.b.type === 'heart', w = X.measureText((L.b.nick || L.b.label || '') + '      ').width + 28, h = big ? fz + 22 : fz + 14; if (!free(L.sx, big ? L.sy - 6 : L.sy, w, h)) continue; } const gold = L.b.star; if (L.b.owner && L.b.type === 'heart') { pill('💙 ' + L.b.label + ' 💙', L.sx, L.sy - 6, `900 ${fz + 8}px ${FONT}`, 'rgba(30,110,220,0.95)', '#ffffff', 14, fz + 22); continue; } if (L.b.owner && L.b.type === 'tower') { pill('🕰️ ' + L.b.label, L.sx, L.sy, `900 ${fz + 3}px ${FONT}`, 'rgba(120,70,30,0.95)', '#ffe2a8', 11, fz + 14); continue; } pill((L.b.ruin ? '🏚️ ' : gold ? '⭐ ' : '') + (L.b.nick || L.b.label), L.sx, L.sy, `800 ${fz}px ${FONT}`, gold ? 'rgba(255,200,58,0.95)' : 'rgba(14,16,26,0.82)', gold ? INK : '#ffffff', 8, fz + 10); }
   // people name tags: when zoomed in, or for anyone who just did something
-  const tags = [...people.values()].filter(p => T - p.bubbleT < 6 || T - p.jump < 3 || p.crown).sort((a, b) => Math.max(b.bubbleT, b.jump) - Math.max(a.bubbleT, a.jump)).slice(0, 10);
+  const tags = [...people.values()].filter(p => shown(p) && (T - p.bubbleT < 6 || T - p.jump < 3 || p.crown || p === tourP)).sort((a, b) => Math.max(b.bubbleT, b.jump) - Math.max(a.bubbleT, a.jump)).slice(0, 10);
   for (const p of tags) { const [x, y] = iso(p.gx, p.gy), [sx, sy] = toScreen(x, y); if (sx < 0 || sx > W || sy < 560 || sy > H) continue;
     pill(p.name, sx, sy + 14, `800 ${Math.round(14 + 4 * z)}px ${FONT}`, p.crown ? 'rgba(255,216,74,0.95)' : 'rgba(14,16,26,0.78)', p.crown ? INK : '#ffffff', 7, 22); }
   // speech bubbles: the 4 newest that are on screen
-  [...people.values()].filter(p => p.bubble && T - p.bubbleT < 5 && T > p.bubbleT).sort((a, b) => b.bubbleT - a.bubbleT).slice(0, 4).forEach(p => {
+  [...people.values()].filter(p => shown(p) && p.bubble && T - p.bubbleT < 5 && T > p.bubbleT).sort((a, b) => b.bubbleT - a.bubbleT).slice(0, 4).forEach(p => {
     const [x, y] = iso(p.gx, p.gy), [sx, sy] = toScreen(x, y - 34); if (sx < 0 || sx > W || sy < 600 || sy > H) return; const a = clamp((5 - (T - p.bubbleT)) / 0.4);
     X.save(); X.globalAlpha = a; X.font = `700 22px ${FONT}`; const tw = Math.min(360, X.measureText(p.bubble).width) + 24, bx = clamp(sx - tw / 2, 16, W - 16 - tw), by = sy - 54 * Math.max(.7, z);
     X.fillStyle = '#ffffff'; X.strokeStyle = INK; X.lineWidth = 3; rr(X, bx, by, tw, 40, 16); X.fill(); X.stroke(); X.beginPath(); X.moveTo(sx - 7, by + 40); X.lineTo(sx, by + 52); X.lineTo(sx + 7, by + 40); X.fill(); X.stroke();
@@ -1517,8 +1643,9 @@ function frame(now) {
   const dt = Math.min(0.06, el / 1000); T += dt; fpsCount++; if (T - fpsT > 1) { fpsShown = fpsCount; fpsCount = 0; fpsT = T; }
   nightK += ((S.night ? 1 : 0) - nightK) * Math.min(1, dt * 1.5);
   if (resetAt && T > resetAt) { resetAt = 0; wipeCity(); toast(`🏗️ Welcome to City #${S.town}! Comment HOUSE to move in`, YEL); chord([523, 659, 784, 1047]); say('Welcome to a brand new city! Comment house to move in.'); }
-  for (const p of people.values()) walk(p, dt);
-  for (let i = 0; i < cars.length; i++) { const c = cars[i]; c.t += c.dir * c.v * dt; if (c.t < -1.5 || c.t > N + 1.5) cars[i] = newCar(true); }
+  for (const p of people.values()) personTick(p, dt);
+  for (const p of npcs) personTick(p, dt);
+  trafficTick(dt);
   updateCam(dt);
   eventsTick(dt); fireTick(dt); ruinTick(); prunePeople(); rainTick(); towerTick();
   sky(); skyClouds(dt); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); X.save(); X.translate(540, 250); X.scale(HUD_S, HUD_S); X.translate(-540, -250); hud(); X.restore();
