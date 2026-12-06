@@ -531,6 +531,7 @@ addEventListener('keydown', (e) => { const k = e.key.toLowerCase(), m = { c: 'ch
 /* ---------------- main loop ---------------- */
 let last = performance.now(), fpsShown = 0, fpsCount = 0, fpsT = 0;
 // the knockback happens right after the monster disappears (so its text never covers the monster)
+const HUD_S = clamp(Number(Q.get('hud') || 0.84), 0.5, 1);   // shrinks the on-screen panels toward the middle so phones don't crop them
 let pruneT = 0, boostEnd2 = -9, boostEnd3 = -9;
 function prunePeople() {   // people leave 60 s after their last comment, like or gift
   if (T - pruneT < 1) return; pruneT = T; for (const [id, q] of people) if (T - q.seen > 60) people.delete(id);
@@ -566,7 +567,7 @@ function frame(now) {
   X.save(); X.translate(540, 1000); X.rotate(roll); X.translate(-540, -1000 + drop);
   const glows = []; scene(glows); const items = drawWalkers(glows); darkness(glows); nameTags(items);
   X.restore();
-  eventTint(); grain(); drawScare(); knockText(); eventBanner(); hud();
+  eventTint(); grain(); drawScare(); knockText(); eventBanner(); X.save(); X.translate(540, 250); X.scale(HUD_S, HUD_S); X.translate(-540, -250); hud(); X.restore();
 }
 requestAnimationFrame(frame);
 Music.start();

@@ -805,7 +805,7 @@ function skyShow(dt) {   // lanterns and balloons float over the city
   for (let i = lanterns.length - 1; i >= 0; i--) { const l = lanterns[i]; l.y -= l.vy * dt; const x = l.x + Math.sin(T * 0.8 + l.p) * 18; if (l.y < 560) { lanterns.splice(i, 1); continue; }
     const fade = clamp((l.y - 560) / 160); X.save(); X.globalAlpha = fade; X.globalCompositeOperation = 'lighter'; const rg = X.createRadialGradient(x, l.y, 2, x, l.y, 40 * l.s); rg.addColorStop(0, 'rgba(255,180,80,0.5)'); rg.addColorStop(1, 'rgba(255,120,40,0)'); X.fillStyle = rg; X.fillRect(x - 40, l.y - 40, 80, 80);
     X.globalCompositeOperation = 'source-over'; X.fillStyle = '#ff7a3a'; rr(X, x - 10 * l.s, l.y - 14 * l.s, 20 * l.s, 26 * l.s, 6 * l.s); X.fill(); X.fillStyle = '#ffd27a'; X.fillRect(x - 6 * l.s, l.y + 6 * l.s, 12 * l.s, 4 * l.s); X.restore(); }
-  const remind = T % 30 < 4.2;
+  const remind = T - remindT < 4.2;
   for (let i = balloons.length - 1; i >= 0; i--) { const b = balloons[i]; b.x += b.vx * dt; if (b.x < -160 || b.x > W + 160) { balloons.splice(i, 1); continue; }
     const y = b.y + Math.sin(T * 1.3 + b.p) * 10, x = b.x; X.save(); X.strokeStyle = INK; X.lineWidth = 3;
     X.strokeStyle = 'rgba(30,24,30,0.8)'; X.lineWidth = 2; X.beginPath(); X.moveTo(x - 20, y + 30); X.lineTo(x - 11, y + 58); X.moveTo(x + 20, y + 30); X.lineTo(x + 11, y + 58); X.stroke();
@@ -1093,7 +1093,8 @@ function houseBanner() {   // big, pulsing "COMMENT HOUSE" so new viewers see it
   ['🌦️ Type rain, snow, storm,', 'wind, night or day to', 'change the weather'].forEach((t, k) => { X.strokeText(t, 28, 760 + k * 30); X.fillText(t, 28, 760 + k * 30); });
   X.restore();
   // every 30 seconds, a giant reminder pops up over the city for 4 seconds
-  const cyc = T % 30, a = cyc < 4 && !nuke ? clamp(Math.min(cyc / 0.35, (4 - cyc) / 0.35)) : 0;
+  if (T >= nextRemind) { remindT = T; nextRemind = T + rnd(480, 720); }   // big "COMMENT HOUSE" popup every 8–12 minutes
+  const cyc = T - remindT, a = cyc < 4 && !nuke ? clamp(Math.min(cyc / 0.35, (4 - cyc) / 0.35)) : 0;
   if (a > 0) {
     const bounce = 1 + 0.08 * Math.sin(cyc * 9) * (1 - cyc / 4);
     X.save(); X.globalAlpha = a; X.translate(540, 1230); X.scale(bounce, bounce); X.textAlign = 'center'; X.lineJoin = 'round';
@@ -1138,7 +1139,8 @@ function hud() {
 
 /* ---------------- main loop (30 fps by default to go easy on the laptop) ---------------- */
 let last = performance.now(), acc = 0, fpsShown = 0, fpsCount = 0, fpsT = 0;
-let pruneT = 0;
+const HUD_S = clamp(Number(Q.get('hud') || 0.84), 0.5, 1);   // shrinks the on-screen panels toward the middle so phones don't crop them
+let pruneT = 0, remindT = -99, nextRemind = 20;
 function prunePeople() {   // people leave 10 minutes after their last comment, like or gift
   if (T - pruneT < 1) return; pruneT = T; for (const [id, q] of people) if (T - q.seen > 600) people.delete(id);
 }
@@ -1152,7 +1154,7 @@ function frame(now) {
   for (let i = 0; i < cars.length; i++) { const c = cars[i]; c.t += c.dir * c.v * dt; if (c.t < -1.5 || c.t > N + 1.5) cars[i] = newCar(true); }
   updateCam(dt);
   eventsTick(dt); prunePeople();
-  sky(); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); hud();
+  sky(); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); X.save(); X.translate(540, 250); X.scale(HUD_S, HUD_S); X.translate(-540, -250); hud(); X.restore();
   if (T - lastSave > 2) { lastSave = T; save(); }
 }
 requestAnimationFrame(frame);
