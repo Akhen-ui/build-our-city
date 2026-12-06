@@ -1231,17 +1231,24 @@ function fake(kind) {
   if (kind === 'like') onLike(u, Math.ceil(rnd(1, 15)));
   if (kind === 'chat') onComment(u, pick(DEMO_LINES));
   if (kind === 'house') onComment(u, 'house');
-  const g = { g1: 0, g2: 1, g3: 2, g4: 3, g5: 4, nuke: 5 }[kind]; if (g != null) onGift(u, GIFT_MENU[g].name, GIFT_MENU[g].coins);
+  const gn = { g1: 'Rose', g2: 'Finger Heart', g3: 'Rosa', g4: 'Hand Heart', g5: 'Doughnut', nuke: 'Corgi' }[kind] || (kind.startsWith('gift:') ? kind.slice(5) : null);
+  if (gn) { const G = GIFT_MENU.find(x => x.name.toLowerCase() === gn.toLowerCase()); if (G) onGift(u, G.name, G.coins); }
   if (kind === 'follow') onFollow(u); if (kind === 'share') onShare(u);
 }
 if (DEMO) setInterval(() => { const r = Math.random(); fake(r < 0.4 ? 'like' : r < 0.7 ? 'chat' : r < 0.82 ? 'house' : r < 0.88 ? 'g1' : r < 0.91 ? 'follow' : r < 0.93 ? 'g2' : r < 0.95 ? 'g3' : r < 0.965 ? 'g4' : r < 0.975 ? 'share' : r < 0.985 ? 'g5' : r < 0.988 ? 'nuke' : 'like'); }, 600);
-addEventListener('keydown', (e) => {
-  const k = e.key.toLowerCase(), m = { l: 'like', c: 'chat', h: 'house', '1': 'g1', '2': 'g2', '3': 'g3', '4': 'g4', '5': 'g5', '6': 'nuke', x: 'nuke', f: 'follow', s: 'share' };
-  if (m[k]) fake(m[k]);
-  const ek = { '7': 'festival', '8': 'balloons', '9': 'aurora', '0': 'lucky', i: 'fire', g: 'dragon', y: 'ufo', o: 'tornado', q: 'quake' }; if (ek[k]) startEvent(ek[k]); if (k === 'p') onComment(du(), 'water'); if (k === 't') startEvent('trex'); if (k === 'm') meteorStrike(null, 1);
+addEventListener('keydown', (e) => {   // test keys (click the page first)
+  const k = e.key.toLowerCase();
+  const gifts = { '1': 'Rose', '2': 'Flame Heart', '3': 'Finger Heart', '4': 'Fried Chicken', '5': 'Rosa', '6': 'Doughnut', '7': 'Breakthrough Star', '8': 'Hand Heart', '9': 'Corgi', '0': 'Ice Cream Cone' };
+  if (gifts[k]) return fake('gift:' + gifts[k]);
+  const acts = { h: 'house', c: 'chat', l: 'like', f: 'follow', s: 'share' }; if (acts[k]) return fake(acts[k]);
+  if (k === 'p') return onComment(du(), 'water');
+  const w = { r: 'rain', n: 'snow', u: 'sun', t: 'storm', w: 'wind', a: 'fall', k: S.night ? 'day' : 'night' }; if (w[k]) { weatherCD = -99; return setWeather(w[k], 'test'); }
+  const ev = { e: 'festival', b: 'balloons', z: 'aurora', j: 'lucky', i: 'fire', g: 'dragon', y: 'ufo', o: 'tornado', q: 'quake', d: 'trex' }; if (ev[k]) return startEvent(ev[k]);
+  if (k === 'm') return meteorStrike(null, 1);
+  if (k === 'x') return hostCommand('!nuke');
   if (k === 'v') say(`Voice check. Hi ${sayName({ nick: 'mika.draws_22', id: 'mika' })}, thank you for the follow! Your house gets a golden star.`);
-  const w = { r: 'rain', n: 'snow', u: 'sun', t: 'storm', w: 'wind', k: S.night ? 'day' : 'night' }; if (w[k]) setWeather(w[k], 'test');
 });
+
 
 /* ============================== DRAWING ============================== */
 const STARS = [...Array(110)].map(() => [Math.random() * W, Math.random() * 1300, Math.random() * 2 + 1, Math.random() * 6]);
