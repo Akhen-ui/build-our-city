@@ -280,10 +280,10 @@ function buildGround() {
 }
 
 /* ---------------- buildings (each drawn once into its own little picture) ---------------- */
-function bh(b) { if (b.big) return 600; if (b.type === 'part') return 0; return ({ house: 30 + (b.floors - 1) * 24 + (b.floors <= 2 ? 30 : 16), shop: 64, park: 70, fountain: 60, office: 200, watch: 235, tower: 262, donut: 250, heart: 360 })[b.type] || 60; }
+function bh(b) { if (b.big) return 600; if (b.ruin) return 34; if (b.type === 'part') return 0; return ({ house: 30 + (b.floors - 1) * 24 + (b.floors <= 2 ? 30 : 16), shop: 64, park: 70, fountain: 60, office: 200, watch: 235, tower: 262, donut: 250, heart: 360 })[b.type] || 60; }
 const SPR = new Map();
 function spriteFor(i, b) {
-  const key = [b.type, b.floors, b.col, b.star ? 1 : 0, S.night ? 1 : 0, b.char ? 1 : 0, b.gold ? 1 : 0].join('|'), hit = SPR.get(i);
+  const key = [b.type, b.floors, b.col, b.star ? 1 : 0, S.night ? 1 : 0, b.char ? 1 : 0, b.gold ? 1 : 0, b.ruin ? 1 : 0].join('|'), hit = SPR.get(i);
   if (hit && hit.key === key) return hit;
   const h = bh(b), cw = TW + 24, chh = h + TH + 70, c = document.createElement('canvas'); c.width = cw; c.height = chh;
   const g = c.getContext('2d'), cx = cw / 2, cy = chh - TH - 12, night = S.night;
@@ -311,7 +311,13 @@ function spriteFor(i, b) {
   const star = (x, y, r, col) => { g.beginPath(); for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr2 = k % 2 ? r * .45 : r; g.lineTo(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2); } g.closePath(); g.fillStyle = col; g.fill(); g.strokeStyle = INK; g.lineWidth = 2.5; g.stroke(); };
   const topCenter = (m, z) => { const p = li(.5, .5); return [p[0], p[1] - z]; };
 
-  if (b.type === 'house') {
+  if (b.type === 'house' && b.ruin) {   // ruined house: broken walls, rubble and a charred floor
+    const base = shade(HOUSE_COLS[b.col % HOUSE_COLS.length], 0.55), m = .2; shadow(m);
+    poly([li(m, m), li(1 - m, m), li(1 - m, 1 - m), li(m, 1 - m)], '#3a302a');
+    boxR(m, 1 - m - .06, .45, 1 - m, 0, 26, base); boxR(.55, 1 - m - .06, 1 - m, 1 - m, 0, 14, base); boxR(1 - m - .06, m, 1 - m, .5, 0, 20, shade(base, .9)); boxR(m, m, m + .06, .6, 0, 30, shade(base, .8));
+    for (let k = 0; k < 14; k++) { const [x, y] = li(m + .05 + rand() * (.9 - 2 * m), m + .05 + rand() * (.9 - 2 * m)); g.fillStyle = pick(['#6a5a50', '#8a7a6a', '#4a3e36', shade(base, 1.2)]); g.save(); g.translate(x, y - rand() * 6); g.rotate(rand() * 3); g.fillRect(-6, -3, 12, 6); g.restore(); }
+    const bm = li(.5, .55); g.strokeStyle = '#5a3a22'; g.lineWidth = 5; g.beginPath(); g.moveTo(bm[0] - 26, bm[1] - 4); g.lineTo(bm[0] + 18, bm[1] - 22); g.stroke();
+  } else if (b.type === 'house') {
     const base = HOUSE_COLS[b.col % HOUSE_COLS.length], f = b.floors, z = 30 + (f - 1) * 24, m = f >= 4 ? .16 : .2; shadow(m);
     const q = box(m, 0, z, base, f, 2, night ? .7 : .5);
     g.save(); g.transform(q.Cc[0] - q.D[0], q.Cc[1] - q.D[1], 0, -1, q.D[0], q.D[1]); g.fillStyle = '#4a2e22'; g.fillRect(.42, 0, .16, 18); g.restore();     // door
@@ -486,7 +492,8 @@ function onComment(u, text) {
   lastCommenter = p.name; p.bubble = text.replace(/\s+/g, ' ').slice(0, 40); p.bubbleT = T; p.jump = T;
   if (wantsHouse) {
     const have = houseOf(p);
-    if (have >= 0) { if (T - p.lastShow > 15) { p.lastShow = T; focusOn(have, `🏠 ${p.name}'s house`, 3); p.bubble = 'that’s my house!'; } }
+    if (have >= 0 && S.plots[have].ruin) { const b = S.plots[have]; b.ruin = false; b.t = T; SPR.delete(have); pops.push({ i: have, t: T }); dirty = true; focusOn(have, `🏗️ ${p.name} rebuilt their house!`, 3); toast(`🏗️ @${p.name} rebuilt their house!`, '#9be36a'); chord([523, 659, 784]); }
+    else if (have >= 0) { if (T - p.lastShow > 15) { p.lastShow = T; focusOn(have, `🏠 ${p.name}'s house`, 3); p.bubble = 'that’s my house!'; } }
     else if (claimHouse(p) < 0 && !resetAt) toast('🏙️ The city is full!');
   }
   if (!recentNames.includes(p.name)) { recentNames.push(p.name); if (recentNames.length > 20) recentNames.shift(); }
@@ -547,7 +554,7 @@ function startNuke(p, label) {
 function blast() {
   nuke.blasted = true; shakeT = T; boom(); const [mx, my] = iso(MID, MID);
   for (const k in S.plots) { const i = +k, s = spriteFor(i, S.plots[k]), [wx, wy] = iso(PLOTS[i].gx, PLOTS[i].gy), a = Math.atan2(wy - my, wx - mx); debris.push({ s, x: wx, y: wy, vx: Math.cos(a) * rnd(700, 1300), vy: rnd(-1500, -900), vr: rnd(-5, 5), r: 0, t: T }); }
-  S.regen = null; wipeCity(); for (const q of people.values()) { q.soot = T; q.jump = T; }   // the nuke resets everything: all houses and progress
+  S.regen = null; wipeCity(); people.clear();   // the nuke resets everything: all houses, buildings, people and progress
 }
 function regenCity() {   // after the nuke, every viewer's house (and gift building) grows back
   const r = S.regen; S.regen = null; if (!r) return; SPR.clear();
@@ -634,7 +641,7 @@ function startEvent(type, by) {
   else if (type === 'aurora') { e.wasDay = !S.night; if (e.wasDay) setWeather('night', null); say('Look up! The northern lights! Comment to make your house sparkle.'); chord([784, 988, 1175], 0.4); react(['wow', 'so pretty ✨', 'look up!']); }
   else if (type === 'lucky') { say('Lucky hour! Every new house gets a golden roof. Comment house now!'); chord([988, 1175, 1568]); }
   else if (type === 'fire') { cev = null; startFire(e.plot, by); return true; }
-  else if (type === 'dragon') { e.dir = Math.random() < .5 ? 1 : -1; const nh = Object.values(S.plots).filter(b => b.type === 'house').length, mx = clamp(3 + Math.floor(nh / 6), 3, 10); e.burns = Math.min(nh, 3 + Math.floor(Math.random() * (mx - 2))); e.burned = 0; e.nextBurn = T + 6; e.breath = null; e.phase = rnd(0, 6.28); say('A dragon is flying over the city!', true); nz(1.2, 0.07, 500, 'lowpass', 120); beep(110, 1.1, 'sawtooth', 0.03, -60); react(['A DRAGON!', 'RUN!!', '😱', 'is that a dragon?']); }
+  else if (type === 'dragon') { e.dir = Math.random() < .5 ? 1 : -1; e.dir0 = e.dir; e.face = 1; const nh = Object.values(S.plots).filter(b => b.type === 'house').length, mx = clamp(3 + Math.floor(nh / 6), 3, 10); e.burns = Math.min(nh, 3 + Math.floor(Math.random() * (mx - 2))); e.burned = 0; e.nextBurn = T + 6; e.breath = null; e.phase = rnd(0, 6.28); say('A dragon is flying over the city!', true); nz(1.2, 0.07, 500, 'lowpass', 120); beep(110, 1.1, 'sawtooth', 0.03, -60); react(['A DRAGON!', 'RUN!!', '😱', 'is that a dragon?']); }
   else if (type === 'ufo') {
     const b = S.plots[e.plot], free = ORDER.filter(i => !S.plots[i]); e.dest = free.length ? pick(free) : e.plot; e.b = b;
     say(b.nick ? `Aliens! They're taking ${clean(b.nick)}'s house!` : 'Aliens! They are taking a house!', true); beep(300, 1.5, 'sine', 0.04, 500); react(['ALIENS!', '👽👽', 'my house?!', 'no way']);
@@ -681,8 +688,9 @@ function eventsTick(dt) {
   if (e.type === 'festival') { if (T - fireT > 4.5) fireT = T; if (Math.random() < dt * 3 && lanterns.length < 40) lanterns.push({ x: rnd(60, W - 60), y: H + 30, vy: rnd(45, 85), p: rnd(0, 6), s: rnd(0.8, 1.25) }); }
   if (e.type === 'balloons' && balloonQ.length && balloons.length < 6 && T - lastBalloon > 2.4 && e.end - T > 6) { lastBalloon = T; const dir = Math.random() < .5 ? 1 : -1; balloons.push({ name: balloonQ.shift(), x: dir > 0 ? -90 : W + 90, y: rnd(1490, 1600), vx: dir * rnd(60, 85), col: pick([PINK, YEL, TEAL, BLUE, '#ff9a4a', '#b48aff']), p: rnd(0, 6) }); }
   if (e.type === 'dragon') {   // flies around the city for a minute, breathing fire on random houses
+    dragonPos(e); const want = (T - e.t) < 3 ? 1 : (e.vx >= 0 ? 1 : -1); e.face += (want - e.face) * Math.min(1, dt * 2.2); e.dir = e.face >= 0 ? 1 : -1;
     if (e.breath && T - e.breath.t > 1.4) { startFire(e.breath.i, 'dragon', true); e.burned++; toast(`🐉 The dragon set ${bName(S.plots[e.breath.i] || {})} on fire!`, '#ff6a6a'); e.breath = null; }
-    if (!e.breath && e.burned < e.burns && T >= e.nextBurn && a < 52) { const hs = Object.keys(S.plots).map(Number).filter(i => S.plots[i].type === 'house' && !burning(i)); if (hs.length) { e.breath = { i: pick(hs), t: T }; nz(1.4, 0.05, 900, 'lowpass', 200); } e.nextBurn = T + 44 / e.burns; }
+    if (!e.breath && e.burned < e.burns && T >= e.nextBurn && a < 52) { const hs = Object.keys(S.plots).map(Number).filter(i => S.plots[i].type === 'house' && !burning(i) && !S.plots[i].ruin); if (hs.length) { e.breath = { i: pick(hs), t: T }; nz(1.4, 0.05, 900, 'lowpass', 200); } e.nextBurn = T + 44 / e.burns; }
     if (e.breath) { const m = dragonMouth(e), [tx, ty] = plotTop(e.breath.i); for (let k = 0; k < 3; k++) evParts.push({ k: 'flame', x: m[0], y: m[1], vx: (tx - m[0]) / 0.5 + rnd(-50, 50), vy: (ty - m[1]) / 0.5 + rnd(-50, 50), t: T, life: 0.55 }); }
     if (T > e.end) { cev = null; evGap = T + 45; toast(`🐉 The dragon flew away after burning ${e.burned} houses!`, '#ff6a6a'); }
     return;
@@ -706,11 +714,11 @@ function quakeK() { if (!cev || cev.type !== 'quake') return 0; const a = T - ce
 
 /* ---- drawing: inside the camera ---- */
 function dragonPos(e) {   // swoops in, circles the city for about a minute, then flies away
-  const a = T - e.t, Rx = 520, Ry = 230, cy0 = MID * TH - 330, w = 0.22, ang = e.phase + a * w * Math.PI * 2 * e.dir;
+  const a = T - e.t, Rx = 520, Ry = 230, cy0 = MID * TH - 330, w = 0.13, ang = e.phase + a * w * Math.PI * 2 * Math.sign(e.dir0 || 1);
   const loop = [Math.cos(ang) * Rx, cy0 + Math.sin(ang) * Ry - Math.sin(a * 1.3) * 25];
-  e.dir = -Math.sin(ang) * e.dir >= 0 ? Math.abs(e.dir) : -Math.abs(e.dir);
+  e.vx = -Math.sin(ang) * Math.sign(e.dir0 || 1);
   if (a < 3) { const k = ease(a / 3); return [loop[0] - 1300 * (1 - k), loop[1] - 400 * (1 - k)]; }
-  if (a > 57) { const k = ease((a - 57) / 3); return [loop[0] + 1400 * k * Math.sign(e.dir || 1), loop[1] - 500 * k]; }
+  if (a > 57) { const k = ease((a - 57) / 3); return [loop[0] + 1400 * k * Math.sign(e.face || 1), loop[1] - 500 * k]; }
   return loop;
 }
 function dragonMouth(e) { const [x, y] = dragonPos(e); return [x + e.dir * 92 * 1.5, y - 20 * 1.5]; }
@@ -775,7 +783,7 @@ function drawUfo(x, y) {
 function drawEventWorld(dt) {
   const e = cev;
   drawFires();
-  if (e && e.type === 'dragon') { const [x, y] = dragonPos(e), gy = y + 330; X.save(); X.fillStyle = 'rgba(0,0,0,0.22)'; X.beginPath(); X.ellipse(x - e.dir * 60, gy, 160, 42, 0, 0, 7); X.fill(); X.restore(); drawDragon(x, y, e.dir); }
+  if (e && e.type === 'dragon') { const [x, y] = dragonPos(e), gy = y + 330; X.save(); X.fillStyle = 'rgba(0,0,0,0.22)'; X.beginPath(); X.ellipse(x - e.dir * 60, gy, 160, 42, 0, 0, 7); X.fill(); X.restore(); drawDragon(x, y, Math.abs(e.face) < 0.12 ? 0.12 * Math.sign(e.face || 1) : e.face); }
   if (e && e.type === 'trex' && e.pos) drawRexEvent(e);
   if (e && e.type === 'ufo') {
     const [ux, uy, lift] = ufoPos(e), a = T - e.t;
@@ -835,7 +843,7 @@ function eventCard() {
 /* ---------------- Ice Cream Cone = start a fire (griefing, but nobody loses a house) ---------------- */
 function giftFire(p, count) { if (nuke) return; for (let k = 0; k < Math.min(count, 3); k++) lightFire(p.name); }
 function lightFire(by) {
-  const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !burning(i) && !S.plots[i].big && !['park', 'fountain', 'part'].includes(S.plots[i].type));
+  const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !burning(i) && !S.plots[i].big && !S.plots[i].ruin && !['park', 'fountain', 'part'].includes(S.plots[i].type));
   if (!ks.length) { toast(`🔥 @${by}'s fire had nothing to burn!`); return; }
   const others = ks.filter(i => S.plots[i].owner && S.plots[i].nick !== by), i = pick(others.length ? others : ks);
   toast(`🔥 @${by} set ${bName(S.plots[i])} on fire!`, '#ff8a5a'); startFire(i, by, true);
@@ -874,12 +882,12 @@ function meteorStrike(p, count) {
 function meteorHit(m) {
   m.hit = true; const pc = PLOTS[m.i]; let gone = 0, burnt = 0;
   for (const k of Object.keys(S.plots)) { const b = S.plots[k], q = PLOTS[k]; if (Math.hypot(q.gx - pc.gx, q.gy - pc.gy) > 2.3 || b.hidden) continue;
-    if (b.type === 'house') { if (!b.char) { b.char = true; burnt++; } }        // viewers' houses only get scorched
+    if (b.type === 'house') { if (!b.ruin && !burning(+k)) { if (Math.random() < 0.3) startFire(+k, 'meteor', true); else ruinHouse(+k); burnt++; } }        // houses: 30% catch fire, the rest are ruined
     else if (!b.owner) { delete S.plots[k]; SPR.delete(+k); gone++; }          // likes buildings are smashed; gift towers are never touched
   }
   dirty = true; shakeT = T; flashT = T; boom();
   for (let k = 0; k < 40; k++) { const a = rnd(0, 6.28), sp = rnd(60, 260); evParts.push({ k: k % 3 ? 'dust' : 'flame', x: m.x, y: m.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.5 - 60, t: T, life: rnd(0.8, 1.8) }); }
-  toast(gone || burnt ? `☄️ Meteor hit! ${gone} building${gone === 1 ? '' : 's'} smashed${burnt ? `, ${burnt} house${burnt === 1 ? '' : 's'} scorched` : ''}` : '☄️ The meteor hit an empty lot!', '#ffb36a');
+  toast(gone || burnt ? `☄️ Meteor hit! ${gone} building${gone === 1 ? '' : 's'} smashed${burnt ? `, ${burnt} house${burnt === 1 ? '' : 's'} hit` : ''}` : '☄️ The meteor hit an empty lot!', '#ffb36a'); if (burnt) toast('🏚️ Ruined houses: owners type HOUSE within 1 minute to rebuild', '#ffe2a8');
   react(['WHOA', 'METEOR!!', '😱😱', 'my house!!'], 0.3);
 }
 function drawMeteors() {
@@ -1045,7 +1053,7 @@ function rexSetup(e) {
   const cand = homes.map(i => { const q = PLOTS[i], px = q.gx + .5 - e.from[0], py = q.gy + .5 - e.from[1], t = clamp((px * seg[0] + py * seg[1]) / (sl * sl)), dx = px - seg[0] * t, dy = py - seg[1] * t; return { i, t, d: Math.hypot(dx, dy) }; })
     .filter(c => c.d <= 4.5).sort((a, b) => a.d - b.d);
   const n = Math.min(cand.length, 10 + Math.floor(Math.random() * 6));
-  e.victims = cand.slice(0, n).sort((a, b) => a.t - b.t || a.d - b.d).map((c, k) => ({ i: c.i, at: 1.3 + (k + 0.5) * (WALK / n) + rnd(-1, 1), done: false })); e.gone = 0; e.walk = WALK;
+  e.victims = cand.filter(c => !S.plots[c.i].ruin).slice(0, n).sort((a, b) => a.t - b.t || a.d - b.d).map((c, k) => ({ i: c.i, at: 1.3 + (k + 0.5) * (WALK / n) + rnd(-1, 1), done: false })); e.gone = 0; e.walk = WALK;
   toast(`🦖 GIANT T-REX${e.by ? ' — by @' + e.by : ''}!`, '#9be36a');
   return true;
 }
@@ -1058,9 +1066,9 @@ function rexTick(e, a) {
   if (a > 1.8 && a < 1.3 + e.walk) { const rr2 = Math.floor((a - 1.8) / 12); if (rr2 !== e.roarN) { e.roarN = rr2; e.roarT = a; if (rr2 > 0) rexRoar(); } }
   if (a > 1.3 && a < 1.3 + e.walk) { const st = Math.floor((a - 1.3) / 0.9); if (st !== e.step) { e.step = st; shakeT = T; nz(0.5, 0.08, 160, 'lowpass', 50); } }
   for (const v of e.victims) if (!v.done && a >= v.at) { v.done = true; const b = S.plots[v.i]; if (!b || b.type !== 'house') continue;
-    const [x, y] = plotCenter(v.i); if (b.owner && S.owners[b.owner] === v.i) delete S.owners[b.owner]; delete S.plots[v.i]; SPR.delete(v.i); fires.splice(0, fires.length, ...fires.filter(f => f.i !== v.i)); e.gone++; dirty = true;
+    const [x, y] = plotCenter(v.i); if (b.ruin || burning(v.i)) continue; if (Math.random() < 0.3) startFire(v.i, 'trex', true); else ruinHouse(v.i); e.gone++;
     for (let k = 0; k < 18; k++) { const an = rnd(0, 6.28), sp = rnd(60, 220); evParts.push({ k: k % 4 ? 'dust' : 'flame', x, y: y - 20, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp * 0.5 - 80, t: T, life: rnd(0.8, 1.6) }); } }
-  if (a > 57 && !e.reported) { e.reported = true; toast(`🦖 The T-Rex destroyed ${e.gone} house${e.gone === 1 ? '' : 's'}! Comment HOUSE to rebuild`, '#9be36a'); say(`The T-Rex is gone! It destroyed ${e.gone} houses. Comment house to rebuild!`); }
+  if (a > 57 && !e.reported) { e.reported = true; toast(`🦖 The T-Rex wrecked ${e.gone} house${e.gone === 1 ? '' : 's'}! Owners type HOUSE within 1 minute to rebuild`, '#9be36a'); say(`The T-Rex is gone! It wrecked ${e.gone} houses. If your house is ruined, type house within one minute to rebuild it!`); }
 }
 function rexRoar() { nz(2.2, 0.1, 700, 'lowpass', 120); beep(95, 1.8, 'sawtooth', 0.04, -45); beep(140, 1.4, 'sawtooth', 0.025, -60); shakeT = T; }
 function drawRexEvent(e) {
@@ -1173,6 +1181,18 @@ function drawMega(i, b) {
   const sp = P(1, 1, 540), tip = P(1, 1, 640); X.strokeStyle = '#dfe6ee'; X.lineWidth = 5; X.beginPath(); X.moveTo(...sp); X.lineTo(...tip); X.stroke();
   X.fillStyle = Math.floor(T * 1.5) % 2 ? '#ff3a3a' : '#7a1a1a'; X.beginPath(); X.arc(tip[0], tip[1], 5, 0, 7); X.fill();
   X.restore();
+}
+
+/* ---------------- ruined houses: owner types HOUSE within 1 minute to rebuild, or it's cleared ---------------- */
+function ruinHouse(i) {
+  const b = S.plots[i]; if (!b || b.type !== 'house') return; b.ruin = true; b.ruinT = T; SPR.delete(i); dirty = true;
+  const [x, y] = plotCenter(i); for (let k = 0; k < 16; k++) { const an = rnd(0, 6.28), sp = rnd(60, 200); evParts.push({ k: 'dust', x, y: y - 10, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp * 0.5 - 60, t: T, life: rnd(0.8, 1.6) }); }
+}
+function ruinTick() {
+  for (const k in S.plots) { const b = S.plots[k]; if (!b.ruin) continue;
+    if (b.ruinT == null || b.ruinT > T) b.ruinT = T;
+    if (Math.random() < 0.02) { const [x, y] = plotCenter(+k); evParts.push({ k: 'smoke', x: x + rnd(-15, 15), y: y - 20, vx: rnd(-5, 10), vy: rnd(-40, -25), t: T, life: 3 }); }
+    if (T - b.ruinT > 60) { if (b.owner && S.owners[b.owner] === +k) delete S.owners[b.owner]; delete S.plots[k]; SPR.delete(+k); dirty = true; if (b.nick) toast(`🏚️ @${b.nick}'s ruined house was cleared away`, '#c8b8b0'); } }
 }
 
 /* ---------------- TikFinity connection ---------------- */
@@ -1308,7 +1328,7 @@ function labels() {   // name signs, name tags and speech bubbles (drawn at norm
   for (const k in S.plots) { const b = S.plots[k]; if ((!b.nick && !b.label) || b.hidden || T < b.t || burning(+k)) continue; const i = +k, [wx, wy] = plotCenter(i), [sx, sy] = toScreen(wx, wy - bh(b) - 14); if (sx < -60 || sx > W + 60 || sy < 560 || sy > H) continue; sc.push({ b, i, sx, sy, d: Math.hypot(sx - CX, sy - CY) - (b.owner && b.type === 'heart' ? 6000 : b.owner && b.type === 'tower' ? 5000 : 0) }); }
   sc.sort((a, b) => a.d - b.d); const fz = Math.round(13 + 8 * clamp((z - 0.4) / 0.6));
   const placed = [], free = (x, y, w, h) => { if (placed.some(r => Math.abs(r[0] - x) < (r[2] + w) / 2 + 4 && Math.abs(r[1] - y) < (r[3] + h) / 2 + 2)) return false; placed.push([x, y, w, h]); return true; };
-  for (const L of sc.slice(0, z > 0.85 ? 14 : 10)) { if (focus && focus.i === L.i) continue; { X.font = `900 ${fz + 8}px ${FONT}`; const big = L.b.owner && L.b.type === 'heart', w = X.measureText((L.b.nick || L.b.label || '') + '      ').width + 28, h = big ? fz + 22 : fz + 14; if (!free(L.sx, big ? L.sy - 6 : L.sy, w, h)) continue; } const gold = L.b.star; if (L.b.owner && L.b.type === 'heart') { pill('💙 ' + L.b.label + ' 💙', L.sx, L.sy - 6, `900 ${fz + 8}px ${FONT}`, 'rgba(30,110,220,0.95)', '#ffffff', 14, fz + 22); continue; } if (L.b.owner && L.b.type === 'tower') { pill('🕰️ ' + L.b.label, L.sx, L.sy, `900 ${fz + 3}px ${FONT}`, 'rgba(120,70,30,0.95)', '#ffe2a8', 11, fz + 14); continue; } pill((gold ? '⭐ ' : '') + (L.b.nick || L.b.label), L.sx, L.sy, `800 ${fz}px ${FONT}`, gold ? 'rgba(255,200,58,0.95)' : 'rgba(14,16,26,0.82)', gold ? INK : '#ffffff', 8, fz + 10); }
+  for (const L of sc.slice(0, z > 0.85 ? 14 : 10)) { if (focus && focus.i === L.i) continue; { X.font = `900 ${fz + 8}px ${FONT}`; const big = L.b.owner && L.b.type === 'heart', w = X.measureText((L.b.nick || L.b.label || '') + '      ').width + 28, h = big ? fz + 22 : fz + 14; if (!free(L.sx, big ? L.sy - 6 : L.sy, w, h)) continue; } const gold = L.b.star; if (L.b.owner && L.b.type === 'heart') { pill('💙 ' + L.b.label + ' 💙', L.sx, L.sy - 6, `900 ${fz + 8}px ${FONT}`, 'rgba(30,110,220,0.95)', '#ffffff', 14, fz + 22); continue; } if (L.b.owner && L.b.type === 'tower') { pill('🕰️ ' + L.b.label, L.sx, L.sy, `900 ${fz + 3}px ${FONT}`, 'rgba(120,70,30,0.95)', '#ffe2a8', 11, fz + 14); continue; } pill((L.b.ruin ? '🏚️ ' : gold ? '⭐ ' : '') + (L.b.nick || L.b.label), L.sx, L.sy, `800 ${fz}px ${FONT}`, gold ? 'rgba(255,200,58,0.95)' : 'rgba(14,16,26,0.82)', gold ? INK : '#ffffff', 8, fz + 10); }
   // people name tags: when zoomed in, or for anyone who just did something
   const tags = [...people.values()].filter(p => T - p.bubbleT < 6 || T - p.jump < 3 || p.crown).sort((a, b) => Math.max(b.bubbleT, b.jump) - Math.max(a.bubbleT, a.jump)).slice(0, 10);
   for (const p of tags) { const [x, y] = iso(p.gx, p.gy), [sx, sy] = toScreen(x, y); if (sx < 0 || sx > W || sy < 560 || sy > H) continue;
@@ -1442,7 +1462,7 @@ function frame(now) {
   for (const p of people.values()) walk(p, dt);
   for (let i = 0; i < cars.length; i++) { const c = cars[i]; c.t += c.dir * c.v * dt; if (c.t < -1.5 || c.t > N + 1.5) cars[i] = newCar(true); }
   updateCam(dt);
-  eventsTick(dt); fireTick(dt); prunePeople(); rainTick(); towerTick();
+  eventsTick(dt); fireTick(dt); ruinTick(); prunePeople(); rainTick(); towerTick();
   sky(); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); X.save(); X.translate(540, 250); X.scale(HUD_S, HUD_S); X.translate(-540, -250); hud(); X.restore();
   if (T - lastSave > 2) { lastSave = T; save(); }
 }
