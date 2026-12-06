@@ -83,6 +83,7 @@ const GIFT_MENU = [
   { key: 'ice cream cone', name: 'Ice Cream Cone', coins: 1, fire: true,   label: 'Start a Fire' },
   { key: 'flame heart',  name: 'Flame Heart',  coins: 1,   fire: true,     label: 'Set a House on Fire' },
   { key: 'fried chicken', name: 'Fried Chicken', coins: 10, dragon: true,  label: 'Dragon' },
+  { key: 'breakthrough star', name: 'Breakthrough Star', coins: 99, trex: true, label: 'T-Rex' },
   { key: 'finger heart', name: 'Finger Heart', coins: 5,   build: 'watch', label: 'Watchtower' },
   { key: 'rosa',         name: 'Rosa',         coins: 10,  build: 'tower', label: 'Clock Tower' },
   { key: 'doughnut',     name: 'Doughnut',     coins: 30,  meteor: true,   label: 'Meteor' },
@@ -93,7 +94,7 @@ const SHOW_GIFTS = Q.get('giftmenu') === '1';   // gift list now lives in TikTok
 const MENU_ALL = [{ key: 'follow', label: 'Gold House', sub: 'Follow' }, ...GIFT_MENU.map(g => Object.assign(g, { sub: g.name }))], MENU = SHOW_GIFTS ? MENU_ALL : MENU_ALL.slice(0, 1);
 function giftFor(name, each) {
   const n = String(name || '').toLowerCase().trim().replace(/\bdonut\b/, 'doughnut').replace(/s$/, '');
-  return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => !g.fire && !g.dragon && !g.meteor && !g.nuke && each >= g.coins) || GIFT_MENU[0];
+  return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => !g.fire && !g.dragon && !g.trex && !g.meteor && !g.nuke && each >= g.coins) || GIFT_MENU[0];
 }
 
 /* ---------------- sounds ---------------- */
@@ -471,6 +472,7 @@ function hostCommand(t) {
   else if (c === 'event') startEvent(pick(GOOD.filter(x => x !== lastGood)));
   else if (c === 'stop') abortEvent();
   else if (c === 'meteor') meteorStrike(null, 1);
+  else if (c === 'trex' || c === 'dino') startEvent('trex');
 }
 function onComment(u, text) {
   text = String(text || '');
@@ -501,6 +503,7 @@ function onGift(u, gift, coins, count = 1) {
   if (G.nuke && NUKE_ON && !nuke && T > nukeCool && !resetAt) { p.crown = true; return startNuke(p, name); }
   if (G.fire) return giftFire(p, count);
   if (G.dragon) return startEvent('dragon', p.name);
+  if (G.trex) return startEvent('trex', p.name);
   if (G.meteor) return meteorStrike(p, count);
   for (let i = 0; i < 20; i++) sparks.push({ x: rnd(300, 780), y: rnd(1000, 1200), vx: rnd(-200, 200), vy: rnd(-320, -80), t: T, c: [YEL, PINK, TEAL][i % 3] });
   if (G.build === 'house') {
@@ -590,7 +593,8 @@ const EV_INFO = {
   dragon: { icon: '🐉', title: 'A DRAGON!', sub: 'Get ready to type WATER 🚒', dur: 7, col: '#ff6a6a' },
   ufo: { icon: '🛸', title: 'UFO!', sub: 'Aliens are moving a house…', dur: 11, col: '#9ad8ff' },
   tornado: { icon: '🌪️', title: 'TORNADO!', sub: 'Hold on to your hats!', dur: 16, col: '#d0d6e0' },
-  quake: { icon: '🌋', title: 'EARTHQUAKE!', sub: 'Everybody hold on!', dur: 9, col: '#ffb36a' }
+  quake: { icon: '🌋', title: 'EARTHQUAKE!', sub: 'Everybody hold on!', dur: 9, col: '#ffb36a' },
+  trex: { icon: '🦖', title: 'GIANT T-REX!', sub: 'RUN! It is stomping through the city!', dur: 11, col: '#9be36a' }
 };
 const GOOD = ['festival', 'balloons', 'aurora', 'lucky'], GOOD_EVERY = Math.max(60, Number(Q.get('every') || 600));
 let cev = null, nextGood = GOOD_EVERY, lastGood = '', evGap = 0, likeQuake = 0, nextShake = 'quake', weatherCD = -99, lastBalloon = -9;
@@ -630,6 +634,7 @@ function startEvent(type, by) {
     say(b.nick ? `Aliens! They're taking ${clean(b.nick)}'s house!` : 'Aliens! They are taking a house!', true); beep(300, 1.5, 'sine', 0.04, 500); react(['ALIENS!', '👽👽', 'my house?!', 'no way']);
   }
   else if (type === 'tornado') { const v = rnd(3, N - 3), w = rnd(3, N - 3); e.from = Math.random() < .5 ? [-1.5, v] : [v, -1.5]; e.to = e.from[0] < 0 ? [N + 1.5, w] : [w, N + 1.5]; e.pos = e.from.slice(); say('Tornado! Hold on to your hats!', true); nz(7, 0.06, 500, 'lowpass', 180); react(['WHOAAA', 'hold on!!', '🌪️🌪️', 'my hat!']); }
+  else if (type === 'trex') { if (!rexSetup(e)) { cev = null; toast('🦖 The T-Rex found no city to stomp!'); return false; } say(by ? `${clean(by)} woke up a giant T-Rex! Run!` : 'A giant T-Rex! Run!', true); react(['T-REX!!', 'RUNNN', '😱😱', 'MY HOUSE']); }
   else if (type === 'quake') { shakeT = T; say('Earthquake! Hold on, everybody!', true); nz(7, 0.09, 140, 'lowpass', 50); react(['AAAH', 'shaking!!', 'hold on!', '😱']); }
   toast(`${I.icon} ${I.title.replace(/!$/, '')}${by ? ' — by @' + by : ''}`, I.col);
   return true;
@@ -675,6 +680,7 @@ function eventsTick(dt) {
     if (T > e.end) { cev = null; evGap = T + 45; dragonBurn(); }
     return;
   }
+  if (e.type === 'trex') rexTick(e, a);
   if (e.type === 'ufo') { e.b.hidden = a >= 2 && !e.placed; if (a >= 9 && !e.placed) placeUfoHouse(e); }
   if (e.type === 'tornado') { const k = clamp(a / e.dur); e.pos = [e.from[0] + (e.to[0] - e.from[0]) * k, e.from[1] + (e.to[1] - e.from[1]) * k]; }
   if (e.type === 'quake' && a < 7 && Math.random() < dt * 8) { const ks = Object.keys(S.plots); if (ks.length) { const [x, y] = plotCenter(+pick(ks)); for (let k = 0; k < 4; k++) evParts.push({ k: 'dust', x: x + rnd(-40, 40), y: y + rnd(-10, 20), vx: rnd(-30, 30), vy: rnd(-40, -15), t: T, life: 1.6 }); } }
@@ -686,6 +692,7 @@ function evCam() {   // where the camera looks during an event (null = normal ca
   if (e.type === 'ufo') { const [x, y] = ufoPos(e); return { x, y: y + 200, z: 0.72 }; }
   if (e.type === 'tornado' && e.pos) { const [x, y] = iso(...e.pos); return { x, y: y - 160, z: 0.62 }; }
   if (e.type === 'quake') return { x: 0, y: MID * TH - 40, z: FIT_Z };
+  if (e.type === 'trex' && e.pos) { const [x, y] = iso(...e.pos); return { x, y: y - 190, z: 0.66 }; }
   return null;
 }
 function quakeK() { if (!cev || cev.type !== 'quake') return 0; const a = T - cev.t; return clamp(a / 0.8) * clamp((cev.end - T) / 1.5); }
@@ -760,6 +767,7 @@ function drawEventWorld(dt) {
   const e = cev;
   drawFires();
   if (e && e.type === 'dragon') { const [x, y] = dragonPos(e); drawDragon(x, y, e.dir); }
+  if (e && e.type === 'trex' && e.pos) drawRexEvent(e);
   if (e && e.type === 'ufo') {
     const [ux, uy, lift] = ufoPos(e), a = T - e.t;
     if (a > 1.8 && a < 9.2) { X.save(); X.globalCompositeOperation = 'lighter'; const g = X.createLinearGradient(0, uy, 0, uy + 330); g.addColorStop(0, 'rgba(140,255,200,0.45)'); g.addColorStop(1, 'rgba(140,255,200,0.08)'); X.fillStyle = g; X.beginPath(); X.moveTo(ux - 40, uy + 12); X.lineTo(ux + 40, uy + 12); X.lineTo(ux + 110, uy + 335); X.lineTo(ux - 110, uy + 335); X.closePath(); X.fill(); X.restore(); }
@@ -1009,6 +1017,73 @@ function fireCard() {
   X.textAlign = 'left'; X.font = `900 34px ${FONT}`; X.fillStyle = '#ff8a5a'; X.fillText(`🔥 ${n} ${n > 1 ? 'HOUSES' : 'HOUSE'} ON FIRE!`, x + 22, y + 42, w - 140);
   X.textAlign = 'right'; X.font = `800 26px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText(`0:${String(Math.min(99, soon)).padStart(2, '0')}`, x + w - 22, y + 40);
   X.textAlign = 'left'; X.font = `700 22px ${FONT}`; X.fillStyle = '#e8eef8'; X.fillText(`Type WATER to call a firefighter 🚒   ${busy}/5 trucks`, x + 22, y + 74, w - 44); X.restore();
+}
+
+/* ---------------- Breakthrough Star = giant T-Rex: lands, roars, stomps 2 squares, destroys 10–15 houses (never gift towers) ---------------- */
+function rexSetup(e) {
+  const homes = Object.keys(S.plots).map(Number).filter(i => S.plots[i].type === 'house' && !S.plots[i].hidden);
+  if (!homes.length) return false;
+  const dens = (i) => homes.filter(j => Math.hypot(PLOTS[j].gx - PLOTS[i].gx, PLOTS[j].gy - PLOTS[i].gy) <= 2.6).length, best = homes.slice().sort(() => Math.random() - 0.5).sort((a, b) => dens(b) - dens(a)).slice(0, 3);
+  const L = PLOTS[pick(best)], dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]], d = dirs.sort((a, b) => Math.hypot(L.gx + a[0] - MID, L.gy + a[1] - MID) - Math.hypot(L.gx + b[0] - MID, L.gy + b[1] - MID))[0];
+  e.from = [L.gx + .5, L.gy + .5]; e.to = [clamp(L.gx + .5 + d[0] * 2, 0.5, N - .5), clamp(L.gy + .5 + d[1] * 2, 0.5, N - .5)]; e.pos = e.from.slice(); e.face = (d[0] - d[1]) >= 0 ? 1 : -1;
+  const seg = [e.to[0] - e.from[0], e.to[1] - e.from[1]], sl = Math.hypot(...seg) || 1;
+  const cand = homes.map(i => { const q = PLOTS[i], px = q.gx + .5 - e.from[0], py = q.gy + .5 - e.from[1], t = clamp((px * seg[0] + py * seg[1]) / (sl * sl)), dx = px - seg[0] * t, dy = py - seg[1] * t; return { i, t, d: Math.hypot(dx, dy) }; })
+    .filter(c => c.d <= 4.5).sort((a, b) => a.d - b.d);
+  const n = Math.min(cand.length, 10 + Math.floor(Math.random() * 6));
+  e.victims = cand.slice(0, n).map(c => ({ i: c.i, at: 1.3 + (c.d < 1.2 && c.t < 0.2 ? 0 : 0.6 + c.t * 5.5) + rnd(0, 0.5), done: false })); e.gone = 0;
+  toast(`🦖 GIANT T-REX${e.by ? ' — by @' + e.by : ''}!`, '#9be36a');
+  return true;
+}
+function rexTick(e, a) {
+  if (a < 1.3) e.pos = e.from.slice();
+  else if (a < 7.5) { const k = (a - 1.3) / 6.2; e.pos = [e.from[0] + (e.to[0] - e.from[0]) * k, e.from[1] + (e.to[1] - e.from[1]) * k]; }
+  else { const k = ease(clamp((a - 7.5) / 3)), ex = e.to[0] + (e.to[0] - e.from[0]) * 3 * k, ey = e.to[1] + (e.to[1] - e.from[1]) * 3 * k; e.pos = [ex, ey]; }
+  if (a >= 1.3 && !e.landed) { e.landed = true; shakeT = T; flashT = T; boom(); for (let k = 0; k < 50; k++) { const [x, y] = iso(...e.pos), an = rnd(0, 6.28), sp = rnd(80, 320); evParts.push({ k: 'dust', x, y, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp * 0.5, t: T, life: rnd(1, 2) }); } }
+  if (a > 1.8 && !e.roar1) { e.roar1 = true; rexRoar(); }
+  if (a > 5 && !e.roar2) { e.roar2 = true; rexRoar(); }
+  if (a > 1.3 && a < 7.5) { const st = Math.floor((a - 1.3) / 0.62); if (st !== e.step) { e.step = st; shakeT = T; nz(0.5, 0.08, 160, 'lowpass', 50); } }
+  for (const v of e.victims) if (!v.done && a >= v.at) { v.done = true; const b = S.plots[v.i]; if (!b || b.type !== 'house') continue;
+    const [x, y] = plotCenter(v.i); if (b.owner && S.owners[b.owner] === v.i) delete S.owners[b.owner]; delete S.plots[v.i]; SPR.delete(v.i); fires.splice(0, fires.length, ...fires.filter(f => f.i !== v.i)); e.gone++; dirty = true;
+    for (let k = 0; k < 18; k++) { const an = rnd(0, 6.28), sp = rnd(60, 220); evParts.push({ k: k % 4 ? 'dust' : 'flame', x, y: y - 20, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp * 0.5 - 80, t: T, life: rnd(0.8, 1.6) }); } }
+  if (a > 10.5 && !e.reported) { e.reported = true; toast(`🦖 The T-Rex destroyed ${e.gone} house${e.gone === 1 ? '' : 's'}! Comment HOUSE to rebuild`, '#9be36a'); say(`The T-Rex is gone! It destroyed ${e.gone} houses. Comment house to rebuild!`); }
+}
+function rexRoar() { nz(2.2, 0.1, 700, 'lowpass', 120); beep(95, 1.8, 'sawtooth', 0.04, -45); beep(140, 1.4, 'sawtooth', 0.025, -60); shakeT = T; }
+function drawRexEvent(e) {
+  const a = T - e.t, [gx, gy] = iso(...e.pos), drop = a < 1.3 ? (1 - ease(a / 1.3)) * 1100 : 0, fade = a > 9 ? clamp(1 - (a - 9) / 1.5) : 1;
+  if (a < 1.3) { X.save(); X.fillStyle = `rgba(0,0,0,${0.15 + 0.35 * (a / 1.3)})`; X.beginPath(); X.ellipse(gx, gy, 60 + 90 * (a / 1.3), 26 + 38 * (a / 1.3), 0, 0, 7); X.fill(); X.restore(); }
+  const roaring = (a > 1.8 && a < 3.4) || (a > 5 && a < 6.6);
+  for (const r0 of [1.8, 5]) { const c = a - r0; if (c > 0 && c < 1.6) { X.save(); X.globalCompositeOperation = 'lighter'; for (let w = 0; w < 3; w++) { const k = (c - w * 0.25) / 1.2; if (k < 0 || k > 1) continue; X.strokeStyle = `rgba(255,240,200,${0.5 * (1 - k)})`; X.lineWidth = 8; X.beginPath(); X.ellipse(gx + e.face * 120, gy - 300, 40 + k * 520, 20 + k * 240, 0, 0, 7); X.stroke(); } X.restore(); } }
+  X.save(); X.globalAlpha = fade; drawRex(gx, gy - drop, e.face, a > 1.3 && a < 10.5 ? (a - 1.3) * 1.6 : 0, roaring); X.restore();
+}
+function drawRex(x, y, dir, walk, roar) {   // a big green T-Rex: heavy legs, tiny arms, long balancing tail, jaws that open to roar
+  const ph = walk * Math.PI, bob = Math.abs(Math.sin(ph)) * 8, jaw = roar ? 0.5 + Math.sin(T * 30) * 0.05 : 0.08;
+  X.save(); X.translate(x, y); X.scale(dir * 1.25, 1.25); X.lineJoin = 'round'; X.lineCap = 'round'; X.strokeStyle = '#142010'; X.lineWidth = 4;
+  X.fillStyle = 'rgba(0,0,0,0.35)'; X.beginPath(); X.ellipse(0, 6, 150, 40, 0, 0, 7); X.fill();
+  const body = '#4e8a3a', dark = '#36662a', belly = '#c8c890';
+  const leg = (off, col) => { const sw = Math.sin(ph + off) * 26, lift = Math.max(0, Math.cos(ph + off)) * 14; X.fillStyle = col;
+    X.beginPath(); X.ellipse(-20 + sw * 0.3, -140 - bob, 46, 62, 0.2, 0, 7); X.fill(); X.stroke();
+    X.beginPath(); X.moveTo(-34 + sw * 0.5, -100 - bob); X.lineTo(-10 + sw * 0.5, -100 - bob); X.lineTo(-4 + sw, -18 - lift); X.lineTo(-26 + sw, -18 - lift); X.closePath(); X.fill(); X.stroke();
+    X.beginPath(); X.moveTo(-36 + sw, -4 - lift); X.lineTo(-30 + sw, -22 - lift); X.lineTo(2 + sw, -22 - lift); X.lineTo(22 + sw, -4 - lift); X.closePath(); X.fill(); X.stroke();
+    X.fillStyle = '#e8e2c8'; for (let c = 0; c < 3; c++) { X.beginPath(); X.moveTo(8 + sw + c * 6, -6 - lift); X.lineTo(16 + sw + c * 6, -1 - lift); X.lineTo(10 + sw + c * 6, -12 - lift); X.fill(); } };
+  leg(Math.PI, dark);
+  const ts = Math.sin(T * 2 + walk) * 14;
+  X.fillStyle = body; X.beginPath(); X.moveTo(-60, -200 - bob); X.quadraticCurveTo(-170, -220 - bob + ts * 0.4, -280, -170 + ts); X.quadraticCurveTo(-180, -170 - bob + ts * 0.3, -50, -130 - bob); X.closePath(); X.fill(); X.stroke();
+  X.beginPath(); X.ellipse(10, -190 - bob, 108, 70, -0.25, 0, 7); X.fill(); X.stroke();
+  X.fillStyle = belly; X.beginPath(); X.ellipse(30, -160 - bob, 70, 34, -0.35, 0, 7); X.fill();
+  X.fillStyle = dark; for (let k = 0; k < 6; k++) { X.beginPath(); X.ellipse(-60 + k * 22, -238 - bob + k * 3, 9, 5, 0, 0, 7); X.fill(); }
+  X.fillStyle = body; X.beginPath(); X.moveTo(70, -230 - bob); X.quadraticCurveTo(110, -270 - bob, 120, -300 - bob); X.lineTo(160, -280 - bob); X.quadraticCurveTo(140, -220 - bob, 100, -180 - bob); X.closePath(); X.fill(); X.stroke();
+  X.save(); X.translate(150, -305 - bob); X.rotate(-0.05 + (roar ? -0.18 : 0));
+  X.fillStyle = body; X.beginPath(); X.moveTo(-40, -30); X.quadraticCurveTo(10, -58, 92, -36); X.lineTo(104, -12); X.lineTo(-20, 8); X.quadraticCurveTo(-46, 0, -40, -30); X.closePath(); X.fill(); X.stroke();
+  X.save(); X.translate(-14, 4); X.rotate(jaw); X.fillStyle = dark; X.beginPath(); X.moveTo(-10, -6); X.lineTo(96, -6); X.lineTo(86, 14); X.quadraticCurveTo(30, 24, -8, 12); X.closePath(); X.fill(); X.stroke();
+  X.fillStyle = '#f2ecd8'; for (let k = 0; k < 7; k++) { X.beginPath(); X.moveTo(8 + k * 12, -6); X.lineTo(13 + k * 12, -16); X.lineTo(18 + k * 12, -6); X.fill(); } X.restore();
+  X.fillStyle = '#f2ecd8'; for (let k = 0; k < 7; k++) { X.beginPath(); X.moveTo(-4 + k * 13, 6); X.lineTo(1 + k * 13, 17); X.lineTo(6 + k * 13, 6); X.fill(); }
+  if (roar) { X.fillStyle = '#7a1e22'; X.beginPath(); X.moveTo(0, 8); X.lineTo(80, 4); X.lineTo(70, 40); X.closePath(); X.fill(); }
+  X.fillStyle = '#ffd84a'; X.beginPath(); X.ellipse(18, -30, 8, 6, 0, 0, 7); X.fill(); X.stroke(); X.fillStyle = '#142010'; X.fillRect(17, -35, 3.5, 10);
+  X.strokeStyle = '#142010'; X.lineWidth = 4; X.beginPath(); X.moveTo(6, -42); X.lineTo(32, -40); X.stroke(); X.fillStyle = '#142010'; X.beginPath(); X.arc(86, -30, 3, 0, 7); X.fill();
+  X.restore();
+  X.fillStyle = body; X.strokeStyle = '#142010'; X.lineWidth = 4; const arm = Math.sin(T * 6) * 0.3; X.save(); X.translate(78, -170 - bob); X.rotate(0.6 + arm); X.beginPath(); X.moveTo(0, 0); X.lineTo(30, 6); X.lineTo(34, 14); X.lineTo(0, 10); X.closePath(); X.fill(); X.stroke(); X.restore();
+  leg(0, body);
+  X.restore();
 }
 
 /* ---------------- TikFinity connection ---------------- */
