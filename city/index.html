@@ -893,6 +893,25 @@ function drawMeteors() {
   }
 }
 
+/* ---------------- rain + thunder sounds ---------------- */
+let rainSrc = null, rainGain = null;
+function rainTick() {   // soft, low rain loop while it rains (louder in a storm), fades out otherwise
+  if (!SOUND) return; const t = weather.type, want = (t === 'rain' ? 0.03 : t === 'storm' ? 0.045 : 0) * (0.6 + 0.6 * weather.k);
+  if (!rainSrc) { if (!want || !AC) return; try {
+    const n = AC.sampleRate * 3, buf = AC.createBuffer(2, n, AC.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); let last = 0; for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; last = last * 0.6 + w * 0.4; d[i] = last + (Math.random() < 0.0009 ? (Math.random() - 0.5) * 1.6 : 0); } }   // soft hiss plus little drops
+    rainSrc = AC.createBufferSource(); rainSrc.buffer = buf; rainSrc.loop = true;
+    const hp = AC.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350; const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
+    rainGain = AC.createGain(); rainGain.gain.value = 0; rainSrc.connect(hp); hp.connect(lp); lp.connect(rainGain); rainGain.connect(AC.destination); rainSrc.start(); } catch (e) { return; } }
+  rainGain.gain.setTargetAtTime(want, AC.currentTime, 1.2);
+}
+function thunder() {   // a sharp crack, then a long rolling rumble a moment later
+  if (!SOUND) return; const far = Math.random();
+  if (far < 0.6) nz(0.3, 0.07, 3500, 'bandpass', 1200);
+  setTimeout(() => { nz(1.4, 0.07, 1100, 'lowpass', 250); nz(4.2, 0.17, 320, 'lowpass', 60); }, 120 + far * 700);
+  setTimeout(() => nz(2.5, 0.08, 200, 'lowpass', 50), 900 + far * 900);
+}
+
 /* ---------------- TikFinity connection ---------------- */
 let wsState = 'connecting', sock = null;
 function userOf(d) { const u = d.user || d; const id = String(u.uniqueId || d.uniqueId || u.userId || d.userId || u.nickname || 'viewer'); return { id, nick: u.nickname || d.nickname || id }; }
@@ -1045,7 +1064,7 @@ function weatherFx(dt) {
   for (let i = drops.length - 1; i >= 0; i--) { const d = drops[i]; d.y += d.v * dt; d.x += d.v * dt * .18 * (1 + wind); X.moveTo(d.x, d.y); X.lineTo(d.x - 6, d.y - 28); if (d.y > H) drops.splice(i, 1); } X.stroke();
   for (let i = flakes.length - 1; i >= 0; i--) { const f = flakes[i]; if (f.leaf) { f.x += f.vx * dt; X.fillStyle = '#7ac85a'; X.beginPath(); X.ellipse(f.x, f.y + Math.sin(T * 5 + i) * 6, 10, 5, T * 6 + i, 0, 7); X.fill(); if (f.x > W + 30) flakes.splice(i, 1); continue; }
     f.y += f.v * dt; f.x += Math.sin(T * 2 + f.p) * .8; X.fillStyle = '#fff'; X.fillRect(f.x - f.s / 2, f.y - f.s / 2, f.s, f.s); if (f.y > H) flakes.splice(i, 1); }
-  if (t === 'storm' && Math.random() < .005 * (.5 + k)) { flashT = T; beep(80, .6, 'sawtooth', .05, -40); }
+  if (t === 'storm' && Math.random() < .005 * (.5 + k)) { flashT = T; thunder(); }
   if (T - flashT < .25) { X.fillStyle = `rgba(255,255,255,${.6 * (1 - (T - flashT) / .25)})`; X.fillRect(0, 0, W, H); }
   weather.k = clamp(weather.k - dt * .006, .25, 1);
 }
@@ -1153,7 +1172,7 @@ function frame(now) {
   for (const p of people.values()) walk(p, dt);
   for (let i = 0; i < cars.length; i++) { const c = cars[i]; c.t += c.dir * c.v * dt; if (c.t < -1.5 || c.t > N + 1.5) cars[i] = newCar(true); }
   updateCam(dt);
-  eventsTick(dt); prunePeople();
+  eventsTick(dt); prunePeople(); rainTick();
   sky(); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); X.save(); X.translate(540, 250); X.scale(HUD_S, HUD_S); X.translate(-540, -250); hud(); X.restore();
   if (T - lastSave > 2) { lastSave = T; save(); }
 }
