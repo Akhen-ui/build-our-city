@@ -468,6 +468,7 @@ function setWeather(type, by) {
   weather.k = clamp(weather.k + 0.08); return false;
 }
 const HOSTS = String(Q.get('host') || 'nowyouknowanimated,khen_mo').toLowerCase().split(',').map(x => x.trim().replace(/^@/, ''));   // only these accounts can use ! commands
+const HOST_GIFTS = { rose: 'Rose', flame: 'Flame Heart', flameheart: 'Flame Heart', icecream: 'Ice Cream Cone', finger: 'Finger Heart', fingerheart: 'Finger Heart', chicken: 'Fried Chicken', friedchicken: 'Fried Chicken', rosa: 'Rosa', doughnut: 'Doughnut', donut: 'Doughnut', star: 'Breakthrough Star', handheart: 'Hand Heart', skyscraper: 'Hand Heart', corgi: 'Corgi' };   // !rose, !chicken… = a test gift from the host
 function hostCommand(t) {
   const c = t.toLowerCase().replace(/^!\s*/, '').trim().split(/\s+/)[0];
   if (c === 'reset') { abortEvent(); resetAt = 0; nuke = null; S.regen = null; wipeCity(); toast(`🏗️ New city! Welcome to City #${S.town}`, YEL); say('Brand new city! Comment house to move in.'); chord([523, 659, 784, 1047]); }
@@ -484,6 +485,7 @@ function hostCommand(t) {
   else if (c === 'stop') abortEvent();
   else if (c === 'meteor') meteorStrike(null, 1);
   else if (c === 'trex' || c === 'dino') startEvent('trex');
+  else if (HOST_GIFTS[c]) { const G = GIFT_MENU.find(x => x.name === HOST_GIFTS[c]); if (G) onGift({ id: 'host', nick: 'Host' }, G.name, G.coins); }
 }
 function onComment(u, text) {
   text = String(text || '');
