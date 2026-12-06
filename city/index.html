@@ -56,7 +56,7 @@ const isRoad = (i) => i % (BS + 1) === 0, ROADS = [...Array(N).keys()].filter(is
 const TW = 128, TH = 64, iso = (gx, gy) => [(gx - gy) * TW / 2, (gx + gy) * TH / 2], MID = N / 2;
 const PLOTS = []; for (let gy = 0; gy < N; gy++) for (let gx = 0; gx < N; gx++) if (!isRoad(gx) && !isRoad(gy)) PLOTS.push({ gx, gy });
 const ORDER = PLOTS.map((_, i) => i).sort((a, b) => Math.hypot(PLOTS[a].gx + .5 - MID, PLOTS[a].gy + .5 - MID) - Math.hypot(PLOTS[b].gx + .5 - MID, PLOTS[b].gy + .5 - MID));
-const MAXF = 8;   // max floors a house can grow to
+const MAXF = 10;   // max floors a house can grow to
 
 /* ---------------- save / load ---------------- */
 const SAVE_KEY = 'nyk-build-our-city-v1';
@@ -215,7 +215,7 @@ function speak(text) {
 function voiceTick() {
   if (!VOICE_ON || !voice || needClick || T < speakUntil || speechSynthesis.speaking || speechSynthesis.pending) return;
   if (vq.say.length) return speak(vq.say.shift());
-  if (vq.gift.length) { const g = vq.gift.splice(0); const tail = { newhouse: "Here's your new house.", house: 'Your house just got bigger.', watch: 'Your watchtower is up.', upgrade: 'Your house is getting an upgrade.', tierup: 'Your house just got a big upgrade!' };
+  if (vq.gift.length) { const g = vq.gift.splice(0); const tail = { newhouse: "Here's your new house.", house: 'Your house just got bigger.', watch: 'Your watchtower is up.', upgrade: 'Your house is getting an upgrade.', tierup: 'Your house just got an upgrade!', another: 'You got another house!' };
     return speak(g.length === 1 ? `Thank you for ${g[0].thing}, ${g[0].n}! ${tail[g[0].type] || ''}` : `Thank you for the gifts, ${names(g.map(x => x.n))}! Look at the city grow.`); }
   if (vq.follow.length) { const n = vq.follow.splice(0); return speak(`Thank you for the follow${n.length > 1 ? 's' : ''}, ${names(n)}! ${n.length > 1 ? 'Golden stars for your houses.' : 'Your house gets a golden star.'}`); }
   if (vq.house.length) { const n = vq.house.splice(0); return speak(n.length === 1 ? `Here's your new house, ${n[0]}!` : `New houses for ${names(n)}!`); }
@@ -292,8 +292,8 @@ function buildGround() {
 }
 
 /* ---------------- buildings (each drawn once into its own little picture) ---------------- */
-const tierOf = (b) => b.type === 'house' && b.floors >= MAXF ? ((b.up || 0) >= 30 ? 3 : (b.up || 0) >= 15 ? 2 : (b.up || 0) >= 5 ? 1 : 0) : 0;
-const TIERS = [null, { n: 5, name: 'a rooftop garden', icon: '🌿' }, { n: 15, name: 'a glass penthouse with a pool', icon: '💎' }, { n: 30, name: 'a golden helipad', icon: '👑' }];
+const tierOf = (b) => b.type === 'house' && b.floors >= MAXF ? Math.min(3, b.up || 0) : 0;
+const TIERS = [null, { n: 1, name: 'a rooftop garden', icon: '🌿' }, { n: 2, name: 'a glass penthouse with a pool', icon: '💎' }, { n: 3, name: 'a golden helipad', icon: '👑' }];
 function bh(b) { if (b.type === 'mansion') return 110; if (b.big) return 600; if (b.ruin) return 34; if (b.type === 'part') return 0; return ({ house: 30 + (b.floors - 1) * 24 + (b.floors <= 2 ? 30 : 16) + (tierOf(b) >= 2 ? 30 : 0), shop: 64, park: 70, fountain: 60, office: 200, watch: 235, tower: 262, donut: 250, heart: 360 })[b.type] || 60; }
 const SPR = new Map();
 function spriteFor(i, b) {
@@ -442,9 +442,12 @@ function growHouse(p, n) {
   let i = houseOf(p);
   if (i < 0) { i = claimHouse(p, true); if (i < 0) return null; S.plots[i].floors = Math.min(MAXF, n); return { made: true, i }; }
   const b = S.plots[i], extra = Math.max(0, b.floors + n - MAXF), t0 = tierOf(b); b.floors = Math.min(MAXF, b.floors + n); b.char = false; b.t = T; pops.push({ i, t: T }); dirty = true;
-  if (extra) { b.up = (b.up || 0) + extra; const t1 = tierOf(b); if (t1 !== t0) SPR.delete(i);   // at 8 floors, more roses go toward building upgrades
-    const nx = TIERS[t1 + 1]; focusOn(i, t1 > t0 ? `${TIERS[t1].icon} ${p.name}'s house got ${TIERS[t1].name}!` : nx ? `${nx.icon} ${p.name}'s house: ${b.up}/${nx.n} to ${nx.name}` : `👑 ${p.name}'s house is fully upgraded!`);
-    return { made: false, i, upgrade: true, tierUp: t1 > t0 ? TIERS[t1] : null, next: nx }; }
+  if (extra) {   // at max floors: each rose is one upgrade (garden, penthouse, helipad); after that they get another house
+    const t0u = Math.min(3, b.up || 0), use = Math.min(extra, 3 - t0u);
+    if (use > 0) { b.up = t0u + use; SPR.delete(i); const t1 = tierOf(b); focusOn(i, `${TIERS[t1].icon} ${p.name}'s house got ${TIERS[t1].name}!`); return { made: false, i, upgrade: true, tierUp: TIERS[t1] }; }
+    const i2 = build('house', { owner: p.id, nick: p.name, star: !!S.followers[p.id] });
+    if (i2 >= 0) { S.owners[p.id] = i2; S.plots[i2].floors = Math.min(MAXF, extra); focusOn(i2, `🏘️ ${p.name}'s new house!`); return { made: false, i: i2, another: true }; }
+    return { made: false, i, upgrade: true, tierUp: null }; }
   focusOn(i, `⬆️ ${p.name}'s house: ${b.floors} floor${b.floors > 1 ? 's' : ''}`); return { made: false, i };
 }
 
@@ -656,7 +659,8 @@ function onGift(u, gift, coins, count = 1) {
   for (let i = 0; i < 20; i++) sparks.push({ x: rnd(300, 780), y: rnd(1000, 1200), vx: rnd(-200, 200), vy: rnd(-320, -80), t: T, c: [YEL, PINK, TEAL][i % 3] });
   if (G.build === 'house') {
     const r = growHouse(p, Math.min(count, MAXF)); if (!r) { toast(`🎁 @${p.name} sent ${name}!`, '#ffe9a8'); return; }
-    if (r.upgrade) { const b = S.plots[r.i]; toast(r.tierUp ? `${r.tierUp.icon} @${p.name}'s house got ${r.tierUp.name}!` : r.next ? `${r.next.icon} @${p.name}'s house upgrade: ${b.up}/${r.next.n}` : `👑 @${p.name}'s house is fully upgraded!`, '#ffe9a8'); chord(r.tierUp ? [659, 880, 1175] : [784, 988]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: r.tierUp ? 'tierup' : 'upgrade' }); return; }
+    if (r.another) { toast(`🏘️ @${p.name} got another house!`, '#ffe9a8'); chord([659, 880, 1175]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: 'another' }); return; }
+    if (r.upgrade) { toast(r.tierUp ? `${r.tierUp.icon} @${p.name}'s house got ${r.tierUp.name}!` : `👑 @${p.name}'s house is fully upgraded!`, '#ffe9a8'); chord([659, 880, 1175]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: 'tierup' }); return; }
     toast(r.made ? `🏠 @${p.name} got a house!` : `⬆️ @${p.name}'s house grew to ${S.plots[r.i].floors} floors!`, '#ffe9a8'); chord([784, 988]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: r.made ? 'newhouse' : 'house' }); return;
   }
   const type = G.build || 'heart'; let last = -1, made = 0;
