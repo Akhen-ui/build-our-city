@@ -81,6 +81,8 @@ const HOUSE_COLS = ['#d98a76', '#7a9ad8', '#d8b46a', '#86bf86', '#a98ad8', '#d88
 const GIFT_MENU = [
   { key: 'rose',         name: 'Rose',         coins: 1,   build: 'house', label: '+1 Floor' },
   { key: 'ice cream cone', name: 'Ice Cream Cone', coins: 1, fire: true,   label: 'Start a Fire' },
+  { key: 'flame heart',  name: 'Flame Heart',  coins: 1,   fire: true,     label: 'Set a House on Fire' },
+  { key: 'fried chicken', name: 'Fried Chicken', coins: 10, dragon: true,  label: 'Dragon' },
   { key: 'finger heart', name: 'Finger Heart', coins: 5,   build: 'watch', label: 'Watchtower' },
   { key: 'rosa',         name: 'Rosa',         coins: 10,  build: 'tower', label: 'Clock Tower' },
   { key: 'doughnut',     name: 'Doughnut',     coins: 30,  meteor: true,   label: 'Meteor' },
@@ -91,7 +93,7 @@ const SHOW_GIFTS = Q.get('giftmenu') === '1';   // gift list now lives in TikTok
 const MENU_ALL = [{ key: 'follow', label: 'Gold House', sub: 'Follow' }, ...GIFT_MENU.map(g => Object.assign(g, { sub: g.name }))], MENU = SHOW_GIFTS ? MENU_ALL : MENU_ALL.slice(0, 1);
 function giftFor(name, each) {
   const n = String(name || '').toLowerCase().trim().replace(/\bdonut\b/, 'doughnut').replace(/s$/, '');
-  return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => !g.fire && each >= g.coins) || GIFT_MENU[0];
+  return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => !g.fire && !g.dragon && !g.meteor && !g.nuke && each >= g.coins) || GIFT_MENU[0];
 }
 
 /* ---------------- sounds ---------------- */
@@ -385,7 +387,7 @@ function complete() {   // every plot belongs to a viewer: celebrate (nobody's h
   if (T - fullT < 120) return; fullT = T; fireT = T;
   toast(`🎆 City #${S.town} is full of houses! Fireworks!`, YEL); say('The whole city is full of houses! Fireworks for everyone!');
 }
-function wipeCity() { S.plots = {}; S.owners = {}; S.likePts = 0; S.likeBuilt = 0; S.town++; SPR.clear(); dirty = true; save(true); }
+function wipeCity() { if (fires) { fires.length = 0; trucks.length = 0; } S.plots = {}; S.owners = {}; S.likePts = 0; S.likeBuilt = 0; S.town++; SPR.clear(); dirty = true; save(true); }
 function addPoints(n) {
   if (resetAt || nuke) return;
   S.likePts += n;
@@ -481,13 +483,13 @@ function onComment(u, text) {
     else if (claimHouse(p) < 0 && !resetAt) toast('🏙️ The city is full!');
   }
   if (!recentNames.includes(p.name)) { recentNames.push(p.name); if (recentNames.length > 20) recentNames.shift(); }
-  if (cev && cev.type === 'fire' && /\b(water|h2o)\b|💧/i.test(text) && T - (cev.lastW.get(p.id) || -9) > 1.5) { cev.lastW.set(p.id, T); cev.water++; cev.helpers.push(p.name); spray(p); p.bubble = '💧💧💧'; }
+  if (fires.length && /\b(water|h2o)\b|💧/i.test(text) && T - (p.waterT || -9) >= 3) { p.waterT = T; callTruck(p); }   // WATER calls a fire truck (3 s cooldown per viewer)
   if (cev && cev.type === 'aurora') { const hi = houseOf(p); if (hi >= 0 && !S.plots[hi].sparkle) { S.plots[hi].sparkle = true; dirty = true; } }
   if (cev && cev.type === 'balloons' && !balloonQ.includes(p.name) && !balloons.some(b => b.name === p.name)) balloonQ.push(p.name);
-  for (const [re, w] of WORDS) if (re.test(text)) {   // weather words (quiet 30 s cooldown between changes)
+  for (const [re, w] of WORDS) if (re.test(text)) {   // weather words (quiet 8 s cooldown between changes)
     const nd = w === 'night' || w === 'day', change = nd ? S.night !== (w === 'night') : weather.type !== w;
     if (nd && cev && cev.type === 'aurora') break;
-    if (!change) setWeather(w, p.name); else if (T - weatherCD >= 30) { setWeather(w, p.name); weatherCD = T; }
+    if (!change) setWeather(w, p.name); else if (T - weatherCD >= 8) { setWeather(w, p.name); weatherCD = T; }
     break;
   }
   addPoints(3); beep(990, 0.05, 'sine', 0.03);
@@ -498,6 +500,7 @@ function onGift(u, gift, coins, count = 1) {
   p.isNew = false; p.jump = T; G.flash = T;
   if (G.nuke && NUKE_ON && !nuke && T > nukeCool && !resetAt) { p.crown = true; return startNuke(p, name); }
   if (G.fire) return giftFire(p, count);
+  if (G.dragon) return startEvent('dragon', p.name);
   if (G.meteor) return meteorStrike(p, count);
   for (let i = 0; i < 20; i++) sparks.push({ x: rnd(300, 780), y: rnd(1000, 1200), vx: rnd(-200, 200), vy: rnd(-320, -80), t: T, c: [YEL, PINK, TEAL][i % 3] });
   if (G.build === 'house') {
@@ -584,7 +587,7 @@ const EV_INFO = {
   aurora: { icon: '✨', title: 'AURORA NIGHT!', sub: 'Comment to make your house sparkle', dur: 45, col: '#8affd2' },
   lucky: { icon: '💰', title: 'LUCKY HOUR!', sub: 'New houses get a golden roof', dur: 45, col: '#ffc83a' },
   fire: { icon: '🔥', title: 'FIRE!', sub: 'Comment WATER 💧 to put it out', dur: 25, col: '#ff8a5a' },
-  dragon: { icon: '🐉', title: 'A DRAGON!', sub: 'Get ready to comment WATER 💧', dur: 7, col: '#ff6a6a' },
+  dragon: { icon: '🐉', title: 'A DRAGON!', sub: 'Get ready to type WATER 🚒', dur: 7, col: '#ff6a6a' },
   ufo: { icon: '🛸', title: 'UFO!', sub: 'Aliens are moving a house…', dur: 11, col: '#9ad8ff' },
   tornado: { icon: '🌪️', title: 'TORNADO!', sub: 'Hold on to your hats!', dur: 16, col: '#d0d6e0' },
   quake: { icon: '🌋', title: 'EARTHQUAKE!', sub: 'Everybody hold on!', dur: 9, col: '#ffb36a' }
@@ -620,7 +623,7 @@ function startEvent(type, by) {
   else if (type === 'balloons') { balloons.length = 0; balloonQ.length = 0; recentNames.slice(-4).forEach(n => balloonQ.push(n)); say('Balloon parade! Comment to ride a balloon!'); chord([659, 784, 988]); }
   else if (type === 'aurora') { e.wasDay = !S.night; if (e.wasDay) setWeather('night', null); say('Look up! The northern lights! Comment to make your house sparkle.'); chord([784, 988, 1175], 0.4); react(['wow', 'so pretty ✨', 'look up!']); }
   else if (type === 'lucky') { say('Lucky hour! Every new house gets a golden roof. Comment house now!'); chord([988, 1175, 1568]); }
-  else if (type === 'fire') return startFire(e.plot, by), true;
+  else if (type === 'fire') { cev = null; startFire(e.plot, by); return true; }
   else if (type === 'dragon') { e.dir = Math.random() < .5 ? 1 : -1; say('A dragon is flying over the city!', true); nz(1.2, 0.07, 500, 'lowpass', 120); beep(110, 1.1, 'sawtooth', 0.03, -60); react(['A DRAGON!', 'RUN!!', '😱', 'is that a dragon?']); }
   else if (type === 'ufo') {
     const b = S.plots[e.plot], free = ORDER.filter(i => !S.plots[i]); e.dest = free.length ? pick(free) : e.plot; e.b = b;
@@ -630,13 +633,6 @@ function startEvent(type, by) {
   else if (type === 'quake') { shakeT = T; say('Earthquake! Hold on, everybody!', true); nz(7, 0.09, 140, 'lowpass', 50); react(['AAAH', 'shaking!!', 'hold on!', '😱']); }
   toast(`${I.icon} ${I.title.replace(/!$/, '')}${by ? ' — by @' + by : ''}`, I.col);
   return true;
-}
-function startFire(i, cause) {
-  const b = S.plots[i]; if (!b) return;
-  cev = Object.assign({ type: 'fire', t: T, end: T + EV_INFO.fire.dur, plot: i, water: 0, need: 5 + Math.min(10, Math.floor(activeViewers() / 4)), helpers: [], lastW: new Map(), cause }, EV_INFO.fire);
-  toast(`🔥 ${bName(b)} is on fire!`, '#ff8a5a'); say(`Oh no! ${b.nick ? clean(b.nick) + "'s house" : bName(b)} is on fire! Comment water to put it out!`, true);
-  for (let k = 0; k < 3; k++) setTimeout(() => { beep(760, 0.35, 'triangle', 0.035); setTimeout(() => beep(600, 0.35, 'triangle', 0.035), 380); }, k * 760);
-  react(['FIRE!!', 'WATER!', '🔥🔥', 'call the firemen!'], 0.25);
 }
 function abortEvent() {   // stop the current event right away (nuke, reset, or a new event)
   if (!cev) return; const e = cev; cev = null;
@@ -649,22 +645,6 @@ function endEvent() {
   if (e.type === 'aurora' && e.wasDay) setWeather('day', null);
   if (e.type === 'tornado') toast('🌤️ The tornado is gone. Everyone is safe!', '#d0e8ff');
   if (e.type === 'quake') toast('😮‍💨 The shaking stopped. Everyone is safe!', '#ffe0b0');
-}
-function fireOut() {
-  const e = cev, b = S.plots[e.plot], who = [...new Set(e.helpers)].slice(0, 3); cev = null; evGap = T + 45;
-  toast(`🚒 Fire's out! Thanks ${who.map(n => '@' + n).join(', ')}`, '#8ad8ff'); chord([523, 659, 784, 1047]);
-  say(`The fire is out! Thank you ${names(who.map(n => clean(n)))}!`); if (b) focusOn(e.plot, '💧 Saved!', 3);
-  for (let k = 0; k < 60; k++) confetti.push({ x: rnd(0, W), y: rnd(-300, 0), vx: rnd(-40, 40), vy: rnd(180, 360), r: rnd(0, 6), c: ['#4aa8ff', '#8ad8ff', '#ffffff'][k % 3] });
-}
-function fireBurn() {
-  const e = cev, b = S.plots[e.plot]; cev = null; evGap = T + 45;
-  if (b) { b.char = true; dirty = true; toast(`🖤 ${bName(b)} got a burnt ${b.type === 'house' ? 'top floor' : 'top'}`, '#c8b8b0'); say(`Too late! The top of ${b.nick ? clean(b.nick) + "'s house" : bName(b)} got burnt.`); focusOn(e.plot, '🖤 Burnt… but still standing', 3); }
-  nz(1.5, 0.05, 300, 'lowpass', 80);
-}
-function spray(p) {
-  const e = cev, pl = PLOTS[e.plot], [tx, ty] = iso(...nearRoadPoint(pl.gx + .5, pl.gy + .5)), [fx2, fy2] = plotTop(e.plot);
-  for (let k = 0; k < 14; k++) { const tt = rnd(0.55, 0.8); evParts.push({ k: 'water', x: tx, y: ty - 30, vx: (fx2 - tx) / tt + rnd(-30, 30), vy: (fy2 - ty + 30) / tt - 0.5 * 900 * tt + rnd(-40, 20), t: T + k * 0.02, life: tt + 0.1 }); }
-  nz(0.5, 0.04, 1500, 'lowpass', 600);
 }
 function ufoPos(e) {
   const a = T - e.t, [ax, ay] = plotCenter(e.plot), [bx, by] = plotCenter(e.dest), H0 = 320;
@@ -686,22 +666,13 @@ function eventsTick(dt) {
   if (nuke) return;
   if (!cev && T >= nextGood) { const g = pick(GOOD.filter(x => x !== lastGood)); lastGood = g; startEvent(g); nextGood = T + GOOD_EVERY; }
   if (!cev && likeQuake >= 500 && T > evGap) { likeQuake = Math.min(likeQuake - 500, 499); startEvent(nextShake); nextShake = nextShake === 'quake' ? 'tornado' : 'quake'; }
-  if (!cev && pendingFires.length && T > evGap - 30) { lightFire(pendingFires.shift()); }
   if (!cev) return; const e = cev, a = T - e.t;
   if (e.type === 'festival') { if (T - fireT > 4.5) fireT = T; if (Math.random() < dt * 3 && lanterns.length < 40) lanterns.push({ x: rnd(60, W - 60), y: H + 30, vy: rnd(45, 85), p: rnd(0, 6), s: rnd(0.8, 1.25) }); }
   if (e.type === 'balloons' && balloonQ.length && balloons.length < 6 && T - lastBalloon > 2.4 && e.end - T > 6) { lastBalloon = T; const dir = Math.random() < .5 ? 1 : -1; balloons.push({ name: balloonQ.shift(), x: dir > 0 ? -90 : W + 90, y: rnd(1490, 1600), vx: dir * rnd(60, 85), col: pick([PINK, YEL, TEAL, BLUE, '#ff9a4a', '#b48aff']), p: rnd(0, 6) }); }
-  if (e.type === 'fire') {
-    if (!S.plots[e.plot]) { cev = null; return; }
-    if (Math.random() < dt * 2) nz(0.25, 0.02, 900, 'lowpass', 300);
-    if (Math.random() < dt * 6) { const [x, y] = plotTop(e.plot); evParts.push({ k: 'smoke', x: x + rnd(-25, 25), y: y - 20, vx: rnd(-10, 25), vy: rnd(-90, -60), t: T, life: 3.5 }); }
-    if (e.water >= e.need) return fireOut();
-    if (T > e.end) return fireBurn();
-    return;
-  }
   if (e.type === 'dragon') {
     if (!S.plots[e.plot]) { cev = null; return; }
     if (a > 3 && a < 5) { const m = dragonMouth(e), [tx, ty] = plotTop(e.plot); for (let k = 0; k < 3; k++) evParts.push({ k: 'flame', x: m[0], y: m[1], vx: (tx - m[0]) / 0.45 + rnd(-60, 60), vy: (ty - m[1]) / 0.45 + rnd(-60, 60), t: T, life: 0.5 }); if (!e.roared) { e.roared = true; nz(2, 0.06, 900, 'lowpass', 200); } }
-    if (T > e.end) { const i = e.plot; cev = null; startFire(i, 'dragon'); }
+    if (T > e.end) { cev = null; evGap = T + 45; dragonBurn(); }
     return;
   }
   if (e.type === 'ufo') { e.b.hidden = a >= 2 && !e.placed; if (a >= 9 && !e.placed) placeUfoHouse(e); }
@@ -710,8 +681,7 @@ function eventsTick(dt) {
   if (T > e.end) endEvent();
 }
 function evCam() {   // where the camera looks during an event (null = normal camera)
-  const e = cev; if (!e) return null;
-  if (e.type === 'fire') { const [x, y] = plotTop(e.plot); return { x, y: y + 60, z: 0.9 }; }
+  const e = cev; if (!e) { if (!fires.length) return null; if (fires.length === 1) { const [x, y] = plotTop(fires[0].i); return { x, y: y + 60, z: 0.9 }; } let sx = 0, sy = 0; for (const f of fires) { const [x, y] = plotCenter(f.i); sx += x; sy += y; } return { x: sx / fires.length, y: sy / fires.length - 60, z: 0.62 }; }
   if (e.type === 'dragon') { const [x, y] = plotTop(e.plot); return { x, y: y - 60, z: 0.72 }; }
   if (e.type === 'ufo') { const [x, y] = ufoPos(e); return { x, y: y + 200, z: 0.72 }; }
   if (e.type === 'tornado' && e.pos) { const [x, y] = iso(...e.pos); return { x, y: y - 160, z: 0.62 }; }
@@ -721,28 +691,47 @@ function evCam() {   // where the camera looks during an event (null = normal ca
 function quakeK() { if (!cev || cev.type !== 'quake') return 0; const a = T - cev.t; return clamp(a / 0.8) * clamp((cev.end - T) / 1.5); }
 
 /* ---- drawing: inside the camera ---- */
-function dragonPos(e) {
-  const a = T - e.t, [tx, ty] = plotTop(e.plot), hx = tx - e.dir * 330, hy = ty - 230;
-  if (a < 3) { const k = ease(a / 3); return [hx - e.dir * 1100 * (1 - k), hy - 260 * (1 - k)]; }
-  if (a < 5) return [hx, hy + Math.sin(a * 3) * 10];
-  const k = ease((a - 5) / 2); return [hx + e.dir * 1300 * k, hy - 400 * k];
+function dragonPos(e) {   // swoops in on a curve, circles above the target while breathing fire, then climbs away
+  const a = T - e.t, [tx, ty] = plotTop(e.plot), hx = tx - e.dir * 300, hy = ty - 250;
+  if (a < 3) { const k = ease(a / 3); return [hx - e.dir * 1100 * (1 - k), hy - 320 * Math.sin((1 - k) * Math.PI * 0.5) + Math.sin(k * Math.PI) * 60]; }
+  if (a < 5) { const b = a - 3; return [hx + Math.sin(b * 1.6) * 30 * e.dir, hy + Math.sin(b * 3.2) * 18]; }
+  const k = ease((a - 5) / 2); return [hx + e.dir * 1300 * k, hy - 450 * k * k];
 }
-function dragonMouth(e) { const [x, y] = dragonPos(e); return [x + e.dir * 128 * 1.6, y - 48 * 1.6]; }
-function drawDragon(x, y, dir) {
-  const f = Math.sin(T * 8), body = '#c8343a', wing = '#8a1f2a', belly = '#ffb35a';
-  X.save(); X.translate(x, y); X.scale(dir * 1.6, 1.6); X.strokeStyle = INK; X.lineWidth = 3; X.lineJoin = 'round';
-  const wingP = (o, col) => { const tip = -24 - 120 * f; X.fillStyle = col; X.beginPath(); X.moveTo(18 + o, -14); X.lineTo(-6 + o, tip); X.quadraticCurveTo(-30 + o, -10 - 70 * f, -48 + o, -18 - 40 * f); X.quadraticCurveTo(-52 + o, -16 - 20 * f, -60 + o, -10 - 20 * f); X.quadraticCurveTo(-40 + o, -6, -24 + o, -10); X.closePath(); X.fill(); X.stroke(); };
-  wingP(14, shade(wing, .7));
-  X.fillStyle = body; X.beginPath(); X.moveTo(-40, -10); X.quadraticCurveTo(-120, -24 + f * 6, -180, 16); X.quadraticCurveTo(-118, 4, -40, 14); X.closePath(); X.fill(); X.stroke();
-  X.beginPath(); X.moveTo(-178, 16); X.lineTo(-206, 2); X.lineTo(-198, 30); X.closePath(); X.fill(); X.stroke();
-  for (const lx of [-20, 22]) { X.beginPath(); X.moveTo(lx, 14); X.lineTo(lx - 6, 36); X.lineTo(lx + 6, 36); X.closePath(); X.fill(); X.stroke(); }
-  X.beginPath(); X.ellipse(0, 0, 62, 26, 0, 0, 7); X.fill(); X.stroke(); X.fillStyle = belly; X.beginPath(); X.ellipse(6, 11, 42, 11, 0, 0, 7); X.fill();
-  X.fillStyle = body; X.beginPath(); X.moveTo(38, -18); X.quadraticCurveTo(70, -30, 86, -58); X.lineTo(104, -46); X.quadraticCurveTo(84, -12, 50, 6); X.closePath(); X.fill(); X.stroke();
-  X.beginPath(); X.ellipse(104, -56, 28, 17, -0.15, 0, 7); X.fill(); X.stroke(); X.beginPath(); X.moveTo(118, -60); X.lineTo(138, -52); X.lineTo(120, -44); X.closePath(); X.fill(); X.stroke();
-  X.fillStyle = '#f2e6c8'; for (const hx of [92, 104]) { X.beginPath(); X.moveTo(hx, -70); X.lineTo(hx - 14, -92); X.lineTo(hx + 4, -72); X.closePath(); X.fill(); X.stroke(); }
-  X.fillStyle = YEL; X.beginPath(); X.arc(108, -60, 5, 0, 7); X.fill(); X.fillStyle = INK; X.fillRect(107, -64, 2.5, 8);
-  for (let k = 0; k < 4; k++) { X.fillStyle = belly; X.beginPath(); X.moveTo(-30 + k * 18, -24); X.lineTo(-24 + k * 18, -36); X.lineTo(-18 + k * 18, -24); X.closePath(); X.fill(); }
-  wingP(0, wing);
+function dragonMouth(e) { const [x, y] = dragonPos(e); return [x + e.dir * 92 * 1.5, y - 20 * 1.5]; }
+function drawDragon(x, y, dir) {   // a serpent-bodied dragon: wavy spine, two-joint bat wings, glowing eyes
+  const fl = Math.sin(T * 7), down = fl < 0 ? fl * 1.25 : fl, bob = -down * 8;
+  X.save(); X.translate(x, y + bob); X.scale(dir * 1.5, 1.5); X.lineJoin = 'round'; X.lineCap = 'round';
+  const L = 230, spine = [], NS = 26;
+  for (let k = 0; k <= NS; k++) { const s2 = k / NS; spine.push([-s2 * L + 40, Math.sin(T * 4.2 - s2 * 5.5) * 16 * s2 + (s2 < 0.12 ? -s2 * 120 : -14.4 + s2 * 6)]); }
+  const wid = (s2) => s2 < 0.1 ? 7 + s2 * 40 : s2 < 0.35 ? 11 + (s2 - 0.1) * 60 : Math.max(1.5, 26 * (1 - (s2 - 0.35) / 0.65) ** 1.4);
+  const sideL = [], sideR = [];
+  for (let k = 0; k <= NS; k++) { const a = spine[Math.max(0, k - 1)], b = spine[Math.min(NS, k + 1)], dx = b[0] - a[0], dy = b[1] - a[1], ln = Math.hypot(dx, dy) || 1, nx = -dy / ln, ny = dx / ln, w = wid(k / NS);
+    sideL.push([spine[k][0] + nx * w, spine[k][1] + ny * w]); sideR.push([spine[k][0] - nx * w, spine[k][1] - ny * w]); }
+  const wing = (back) => {   // shoulder at body s≈0.3
+    const sh = spine[8], tipY = -150 * down - 10, elbow = [sh[0] - 10, sh[1] - 70 * down - 10], tips = [[sh[0] + 30, tipY - 30], [sh[0] - 40, tipY], [sh[0] - 95, tipY * 0.55 + 10], [sh[0] - 120, sh[1] - 10 * down]];
+    X.fillStyle = back ? '#5a1218' : '#8e1d26'; X.strokeStyle = back ? 'rgba(10,6,8,0.7)' : '#1a0a0c'; X.lineWidth = 2.5;
+    X.beginPath(); X.moveTo(sh[0] + 12, sh[1]); X.lineTo(elbow[0], elbow[1]); X.lineTo(...tips[0]);
+    for (let t2 = 1; t2 < tips.length; t2++) { const a2 = tips[t2 - 1], b2 = tips[t2], mx = (a2[0] + b2[0]) / 2, my = (a2[1] + b2[1]) / 2; X.quadraticCurveTo(mx + (elbow[0] - mx) * 0.25, my + (elbow[1] - my) * 0.25 + 6, b2[0], b2[1]); }
+    X.lineTo(sh[0] - 30, sh[1] + 4); X.closePath(); X.fill(); X.stroke();
+    X.strokeStyle = back ? '#3a0a0e' : '#e8c070'; X.lineWidth = 3; X.beginPath(); X.moveTo(sh[0] + 6, sh[1]); X.lineTo(elbow[0], elbow[1]); for (const t2 of tips) { X.moveTo(elbow[0], elbow[1]); X.lineTo(t2[0], t2[1]); } X.stroke();
+  };
+  wing(true);
+  const g = X.createLinearGradient(0, -40, 0, 30); g.addColorStop(0, '#d8343e'); g.addColorStop(1, '#7a141c');
+  X.fillStyle = g; X.strokeStyle = '#1a0a0c'; X.lineWidth = 3; X.beginPath(); X.moveTo(...sideL[0]); for (const q of sideL) X.lineTo(...q); for (let k = NS; k >= 0; k--) X.lineTo(...sideR[k]); X.closePath(); X.fill(); X.stroke();
+  X.strokeStyle = '#ffb35a'; X.lineWidth = 2; for (let k = 3; k < NS - 4; k += 2) { const q = sideR[k], r = spine[k]; X.beginPath(); X.moveTo(q[0], q[1]); X.lineTo(r[0] + (q[0] - r[0]) * 0.4, r[1] + (q[1] - r[1]) * 0.4); X.stroke(); }
+  X.fillStyle = '#f2c060'; for (let k = 2; k < NS - 3; k += 2) { const q = sideL[k], r = spine[k], h = 9 * (1 - k / NS) + 3; X.beginPath(); X.moveTo(q[0] - 4, q[1]); X.lineTo(q[0] + (q[0] - r[0]) * 0.02, q[1] - h); X.lineTo(q[0] + 4, q[1]); X.closePath(); X.fill(); }
+  const tt = spine[NS]; X.fillStyle = '#8e1d26'; X.strokeStyle = '#1a0a0c'; X.beginPath(); X.moveTo(tt[0] + 6, tt[1]); X.lineTo(tt[0] - 18, tt[1] - 12); X.lineTo(tt[0] - 10, tt[1]); X.lineTo(tt[0] - 18, tt[1] + 12); X.closePath(); X.fill(); X.stroke();
+  for (const lx of [10, 13, 20]) { const q = spine[lx], k2 = Math.sin(T * 7 + lx) * 3; X.strokeStyle = '#7a141c'; X.lineWidth = 6; X.beginPath(); X.moveTo(q[0], q[1] + 12); X.lineTo(q[0] - 6, q[1] + 26 + k2); X.stroke(); X.strokeStyle = '#f2e6c8'; X.lineWidth = 2; X.beginPath(); X.moveTo(q[0] - 9, q[1] + 28 + k2); X.lineTo(q[0] - 3, q[1] + 28 + k2); X.stroke(); }
+  wing(false);
+  const hx = spine[0][0] + 8, hy = spine[0][1] - 4, jaw = Math.max(0, Math.sin(T * 9)) * 6;
+  X.fillStyle = '#c42a34'; X.strokeStyle = '#1a0a0c'; X.lineWidth = 3;
+  X.beginPath(); X.moveTo(hx - 16, hy - 12); X.quadraticCurveTo(hx + 10, hy - 22, hx + 34, hy - 8); X.lineTo(hx + 40, hy - 2); X.lineTo(hx + 12, hy + 2); X.quadraticCurveTo(hx - 6, hy + 10, hx - 16, hy + 8); X.closePath(); X.fill(); X.stroke();
+  X.fillStyle = '#9a1e26'; X.beginPath(); X.moveTo(hx - 6, hy + 6); X.lineTo(hx + 34, hy + 2 + jaw); X.lineTo(hx + 8, hy + 12 + jaw * 0.6); X.closePath(); X.fill(); X.stroke();
+  X.fillStyle = '#f6efe0'; for (let k = 0; k < 3; k++) { X.beginPath(); X.moveTo(hx + 14 + k * 7, hy + 1); X.lineTo(hx + 16 + k * 7, hy + 6); X.lineTo(hx + 18 + k * 7, hy + 1); X.fill(); }
+  X.fillStyle = '#f2c060'; for (const [ax, ay, bx, by] of [[-8, -14, -34, -36], [0, -16, -18, -42]]) { X.beginPath(); X.moveTo(hx + ax, hy + ay); X.quadraticCurveTo(hx + (ax + bx) / 2, hy + ay - 8, hx + bx, hy + by); X.lineTo(hx + ax + 7, hy + ay + 1); X.closePath(); X.fill(); X.stroke(); }
+  X.save(); X.globalCompositeOperation = 'lighter'; const eg = X.createRadialGradient(hx + 8, hy - 8, 0, hx + 8, hy - 8, 12); eg.addColorStop(0, 'rgba(255,230,90,1)'); eg.addColorStop(1, 'rgba(255,120,0,0)'); X.fillStyle = eg; X.fillRect(hx - 6, hy - 22, 28, 28); X.restore();
+  X.fillStyle = '#ffe85a'; X.beginPath(); X.ellipse(hx + 8, hy - 8, 4.5, 3, -0.2, 0, 7); X.fill(); X.fillStyle = '#1a0a0c'; X.fillRect(hx + 7.2, hy - 11, 1.8, 6);
+  X.fillStyle = 'rgba(40,10,10,0.6)'; X.beginPath(); X.arc(hx + 34, hy - 7, 1.8, 0, 7); X.fill();
   X.restore();
 }
 function drawFlames(x, y, k) {   // k = how strong the fire is (0..1)
@@ -769,7 +758,7 @@ function drawUfo(x, y) {
 }
 function drawEventWorld(dt) {
   const e = cev;
-  if (e && e.type === 'fire' && S.plots[e.plot]) { const pl = PLOTS[e.plot], [rx, ry] = iso(...nearRoadPoint(pl.gx + .5, pl.gy + .5)), [x, y] = plotTop(e.plot); drawTruck(rx, ry); drawFlames(x, y, 1 - e.water / e.need * 0.8); }
+  drawFires();
   if (e && e.type === 'dragon') { const [x, y] = dragonPos(e); drawDragon(x, y, e.dir); }
   if (e && e.type === 'ufo') {
     const [ux, uy, lift] = ufoPos(e), a = T - e.t;
@@ -816,29 +805,22 @@ function skyShow(dt) {   // lanterns and balloons float over the city
     X.restore(); if (!remind) pill(b.name.slice(0, 16), x, y + 92, `800 20px ${FONT}`, 'rgba(14,16,26,0.82)', '#ffffff', 8, 28); }
 }
 function eventCard() {
-  if (!cev || nuke) return; const e = cev, x = 24, y = 848, w = 656, h = 92, a = clamp((T - e.t) / 0.4);
+  if (nuke) return; if (!cev && fires.length) return fireCard(); if (!cev) return; const e = cev, x = 24, y = 848, w = 656, h = 92, a = clamp((T - e.t) / 0.4);
   X.save(); X.globalAlpha = a; X.fillStyle = 'rgba(14,16,26,0.9)'; rr(X, x, y, w, h, 24); X.fill(); X.strokeStyle = e.col; X.lineWidth = 3; X.stroke();
   X.textAlign = 'left'; X.font = `900 34px ${FONT}`; X.fillStyle = e.col; X.fillText(`${e.icon} ${e.title}`, x + 22, y + 42, w - 140);
   const left = Math.max(0, Math.ceil(e.end - T)); X.textAlign = 'right'; X.font = `800 26px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText(`0:${String(left).padStart(2, '0')}`, x + w - 22, y + 40);
-  X.textAlign = 'left'; X.font = `700 22px ${FONT}`; X.fillStyle = '#e8eef8'; X.fillText(e.type === 'fire' ? `${e.sub}   💧 ${e.water}/${e.need}` : e.sub, x + 22, y + 74, w - 44);
+  X.textAlign = 'left'; X.font = `700 22px ${FONT}`; X.fillStyle = '#e8eef8'; X.fillText(e.sub, x + 22, y + 74, w - 44);
   X.fillStyle = 'rgba(255,255,255,0.15)'; X.fillRect(x + 22, y + h - 9, w - 44, 4); X.fillStyle = e.col; X.fillRect(x + 22, y + h - 9, (w - 44) * clamp((e.end - T) / (e.end - e.t)), 4);
   X.restore();
 }
 
 /* ---------------- Ice Cream Cone = start a fire (griefing, but nobody loses a house) ---------------- */
-let pendingFires = [];
-function giftFire(p, count) {
-  if (nuke) return;
-  if (cev && cev.type === 'fire') { cev.need += 2 * count; cev.end = Math.max(cev.end, T + 8); toast(`🍦🔥 @${p.name} made the fire bigger!`, '#ff8a5a'); nz(0.6, 0.05, 700, 'lowpass', 200); return; }
-  if (cev && cev.type !== 'fire' && !GOOD.includes(cev.type)) { if (pendingFires.length < 3) pendingFires.push(p.name); toast(`🍦 @${p.name}'s fire is coming next…`, '#ffb38a'); return; }
-  if (cev) abortEvent();
-  lightFire(p.name);
-}
+function giftFire(p, count) { if (nuke) return; for (let k = 0; k < Math.min(count, 3); k++) lightFire(p.name); }
 function lightFire(by) {
-  const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !['park', 'fountain'].includes(S.plots[i].type));
-  if (!ks.length) { toast(`🍦 @${by}'s fire had nothing to burn!`); return; }
+  const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !burning(i) && !['park', 'fountain'].includes(S.plots[i].type));
+  if (!ks.length) { toast(`🔥 @${by}'s fire had nothing to burn!`); return; }
   const others = ks.filter(i => S.plots[i].owner && S.plots[i].nick !== by), i = pick(others.length ? others : ks);
-  toast(`🍦🔥 @${by} started a fire!`, '#ff8a5a'); startFire(i, 'ice cream');
+  toast(`🔥 @${by} set ${bName(S.plots[i])} on fire!`, '#ff8a5a'); startFire(i, by, true);
 }
 
 /* ---------------- shared likes goal: every LIKE_GOAL likes, every house gets a free floor ---------------- */
@@ -958,6 +940,75 @@ function drawTowerFx() {
     for (let s2 = 0; s2 < 2; s2++) { const ang = -Math.PI / 2 + Math.sin(T * 0.6 + s2 * 2.4 + (+k)) * 0.55, L = 900, sp = 0.07, g = X.createLinearGradient(x, top, x + Math.cos(ang) * L, top + Math.sin(ang) * L);
       g.addColorStop(0, `rgba(170,215,255,${al * 2})`); g.addColorStop(1, 'rgba(170,215,255,0)'); X.fillStyle = g; X.beginPath(); X.moveTo(x, top); X.lineTo(x + Math.cos(ang - sp) * L, top + Math.sin(ang - sp) * L); X.lineTo(x + Math.cos(ang + sp) * L, top + Math.sin(ang + sp) * L); X.closePath(); X.fill(); } }
   X.restore();
+}
+
+/* ---------------- fires + fire trucks: type WATER to call a firefighter (max 5 trucks) ---------------- */
+var fires = [], trucks = []; let fireSaidT = -99, busyT = -99;
+function burning(i) { return fires.some(f => f.i === i); }
+function startFire(i, cause, quiet) {
+  const b = S.plots[i]; if (!b || burning(i) || nuke) return false;
+  fires.push({ i, t: T, end: T + 45 });
+  if (!quiet) toast(`🔥 ${bName(b)} is on fire! Type WATER 🚒`, '#ff8a5a');
+  if (T - fireSaidT > 8) { fireSaidT = T;
+    say(fires.length > 1 ? `${fires.length} houses are on fire! Type water to call a firefighter!` : `Oh no! ${b.nick ? clean(b.nick) + "'s house" : bName(b)} is on fire! Type water to call a firefighter!`, true);
+    for (let k = 0; k < 3; k++) setTimeout(() => { beep(760, 0.35, 'triangle', 0.035); setTimeout(() => beep(600, 0.35, 'triangle', 0.035), 380); }, k * 760);
+    react(['FIRE!!', 'WATER!', '🔥🔥', 'call the firemen!'], 0.25); }
+  return true;
+}
+function dragonBurn() {   // the dragon sets 3–10 houses on fire: the bigger the city, the more fires
+  const homes = Object.keys(S.plots).map(Number).filter(i => S.plots[i].type === 'house' && !S.plots[i].hidden && !burning(i));
+  if (!homes.length) { toast('🐉 The dragon found nothing to burn!'); return; }
+  const max = clamp(3 + Math.floor(homes.length / 6), 3, 10), n = Math.min(homes.length, 3 + Math.floor(Math.random() * (max - 2)));
+  const pool = homes.slice().sort(() => Math.random() - 0.5).slice(0, n); pool.forEach(i => startFire(i, 'dragon', true));
+  toast(`🐉 The dragon set ${n} house${n > 1 ? 's' : ''} on fire! Type WATER 🚒`, '#ff6a6a'); fireSaidT = T;
+  say(`The dragon set ${n} houses on fire! Type water to call the firefighters!`, true); nz(2, 0.06, 900, 'lowpass', 200);
+}
+function callTruck(p) {
+  const free = fires.filter(f => !trucks.some(t => t.f === f && t.phase !== 'leave'));
+  if (!free.length) return;
+  if (trucks.filter(t => t.phase !== 'leave').length >= 5) { if (T - busyT > 6) { busyT = T; toast('🚒 All 5 fire trucks are busy!', '#ffb38a'); } return; }
+  const f = free.sort((a, b) => a.end - b.end)[0], pl = PLOTS[f.i], to = iso(...nearRoadPoint(pl.gx + .5, pl.gy + .5)), side = Math.random() < .5;
+  const from = side ? iso(N + 1.5, clamp(pl.gy + rnd(-2, 2), 0, N)) : iso(clamp(pl.gx + rnd(-2, 2), 0, N), N + 1.5);
+  trucks.push({ f, by: p.name, from, to, t: T, phase: 'drive' }); f.end = Math.max(f.end, T + 10);
+  toast(`🚒 @${p.name} called in a firefighter!`, '#8ad8ff'); p.bubble = '🚒💧'; p.bubbleT = T; beep(700, 0.2, 'square', 0.02); setTimeout(() => beep(560, 0.2, 'square', 0.02), 220);
+}
+function fireTick(dt) {
+  for (let n = fires.length - 1; n >= 0; n--) { const f = fires[n], b = S.plots[f.i];
+    if (!b) { fires.splice(n, 1); continue; }
+    if (Math.random() < dt * 4) { const [x, y] = plotTop(f.i); evParts.push({ k: 'smoke', x: x + rnd(-25, 25), y: y - 20, vx: rnd(-10, 25), vy: rnd(-90, -60), t: T, life: 3.5 }); }
+    const helped = trucks.some(t => t.f === f && t.phase !== 'leave');
+    if (T > f.end && !helped) { fires.splice(n, 1); b.char = true; dirty = true; toast(`🖤 ${bName(b)} got a burnt top floor`, '#c8b8b0'); nz(1.2, 0.04, 300, 'lowpass', 80); }
+  }
+  if (fires.length && Math.random() < dt * 2) nz(0.25, 0.015, 900, 'lowpass', 300);
+  for (let n = trucks.length - 1; n >= 0; n--) { const t = trucks[n], a = T - t.t;
+    if (t.phase === 'drive' && a > 2.5) { t.phase = 'spray'; t.t = T; }
+    else if (t.phase === 'spray') {
+      if (!fires.includes(t.f)) { t.phase = 'leave'; t.t = T; continue; }
+      if (Math.random() < dt * 25) { const [fx, fy] = plotTop(t.f.i), tt = rnd(0.55, 0.75); evParts.push({ k: 'water', x: t.to[0], y: t.to[1] - 30, vx: (fx - t.to[0]) / tt + rnd(-25, 25), vy: (fy - t.to[1] + 30) / tt - 0.5 * 900 * tt + rnd(-30, 15), t: T, life: tt + 0.1 }); }
+      if (Math.random() < dt * 1.5) nz(0.5, 0.03, 1500, 'lowpass', 600);
+      if (a > 5) { const b = S.plots[t.f.i]; fires.splice(fires.indexOf(t.f), 1); t.phase = 'leave'; t.t = T; if (b) toast(`💧 @${t.by}'s firefighter saved ${bName(b)}!`, '#8ad8ff'); chord([659, 784, 988]); }
+    }
+    else if (t.phase === 'leave' && a > 2.2) trucks.splice(n, 1);
+  }
+}
+function drawFires() {
+  for (const f of fires) { if (!S.plots[f.i]) continue; const [x, y] = plotTop(f.i), t = trucks.find(t => t.f === f && t.phase === 'spray'); drawFlames(x, y, t ? 1 - clamp((T - t.t) / 5) * 0.85 : 1); }
+  for (const t of trucks) { const a = T - t.t; let x, y;
+    if (t.phase === 'drive') { const k = ease(clamp(a / 2.5)); x = t.from[0] + (t.to[0] - t.from[0]) * k; y = t.from[1] + (t.to[1] - t.from[1]) * k; }
+    else if (t.phase === 'spray') { x = t.to[0]; y = t.to[1]; }
+    else { const k = ease(clamp(a / 2.2)); x = t.to[0] + (t.from[0] - t.to[0]) * k; y = t.to[1] + (t.from[1] - t.to[1]) * k; }
+    drawTruck(x, y);
+    if (t.phase === 'spray') for (const s2 of [-1, 1]) { const fx = x + s2 * 34, fy = y + 10; X.save(); X.translate(fx, fy); X.strokeStyle = INK; X.lineWidth = 2;
+      X.fillStyle = '#2e3448'; X.fillRect(-4, -9, 3, 9); X.fillRect(1, -9, 3, 9); X.fillStyle = '#d8a020'; rr(X, -6, -21, 12, 13, 3); X.fill(); X.stroke();
+      X.fillStyle = '#f2cda8'; X.beginPath(); X.arc(0, -26, 5, 0, 7); X.fill(); X.stroke(); X.fillStyle = '#d82a2a'; X.beginPath(); X.ellipse(0, -29, 7, 3.5, 0, Math.PI, 0); X.fill(); X.stroke(); X.restore(); }
+  }
+}
+function fireCard() {
+  const x = 24, y = 848, w = 656, h = 92, n = fires.length, soon = Math.max(0, Math.ceil(Math.min(...fires.map(f => f.end)) - T)), busy = trucks.filter(t => t.phase !== 'leave').length;
+  X.save(); X.fillStyle = 'rgba(14,16,26,0.9)'; rr(X, x, y, w, h, 24); X.fill(); X.strokeStyle = '#ff8a5a'; X.lineWidth = 3; X.stroke();
+  X.textAlign = 'left'; X.font = `900 34px ${FONT}`; X.fillStyle = '#ff8a5a'; X.fillText(`🔥 ${n} ${n > 1 ? 'HOUSES' : 'HOUSE'} ON FIRE!`, x + 22, y + 42, w - 140);
+  X.textAlign = 'right'; X.font = `800 26px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText(`0:${String(Math.min(99, soon)).padStart(2, '0')}`, x + w - 22, y + 40);
+  X.textAlign = 'left'; X.font = `700 22px ${FONT}`; X.fillStyle = '#e8eef8'; X.fillText(`Type WATER to call a firefighter 🚒   ${busy}/5 trucks`, x + 22, y + 74, w - 44); X.restore();
 }
 
 /* ---------------- TikFinity connection ---------------- */
@@ -1088,7 +1139,7 @@ function drawBuilding(i, wx, wy) {
 }
 function labels() {   // name signs, name tags and speech bubbles (drawn at normal size on top of the city)
   const z = cam.z, sc = [];
-  for (const k in S.plots) { const b = S.plots[k]; if ((!b.nick && !b.label) || b.hidden || T < b.t || (cev && (cev.type === 'fire' || cev.type === 'dragon') && cev.plot == k)) continue; const i = +k, [wx, wy] = plotCenter(i), [sx, sy] = toScreen(wx, wy - bh(b) - 14); if (sx < -60 || sx > W + 60 || sy < 560 || sy > H) continue; sc.push({ b, i, sx, sy, d: Math.hypot(sx - CX, sy - CY) - (b.owner && b.type === 'heart' ? 6000 : b.owner && b.type === 'tower' ? 5000 : 0) }); }
+  for (const k in S.plots) { const b = S.plots[k]; if ((!b.nick && !b.label) || b.hidden || T < b.t || burning(+k) || (cev && cev.type === 'dragon' && cev.plot == k)) continue; const i = +k, [wx, wy] = plotCenter(i), [sx, sy] = toScreen(wx, wy - bh(b) - 14); if (sx < -60 || sx > W + 60 || sy < 560 || sy > H) continue; sc.push({ b, i, sx, sy, d: Math.hypot(sx - CX, sy - CY) - (b.owner && b.type === 'heart' ? 6000 : b.owner && b.type === 'tower' ? 5000 : 0) }); }
   sc.sort((a, b) => a.d - b.d); const fz = Math.round(13 + 8 * clamp((z - 0.4) / 0.6));
   const placed = [], free = (x, y, w, h) => { if (placed.some(r => Math.abs(r[0] - x) < (r[2] + w) / 2 + 4 && Math.abs(r[1] - y) < (r[3] + h) / 2 + 2)) return false; placed.push([x, y, w, h]); return true; };
   for (const L of sc.slice(0, z > 0.85 ? 14 : 10)) { if (focus && focus.i === L.i) continue; { X.font = `900 ${fz + 8}px ${FONT}`; const big = L.b.owner && L.b.type === 'heart', w = X.measureText((L.b.nick || L.b.label || '') + '      ').width + 28, h = big ? fz + 22 : fz + 14; if (!free(L.sx, big ? L.sy - 6 : L.sy, w, h)) continue; } const gold = L.b.star; if (L.b.owner && L.b.type === 'heart') { pill('💙 ' + L.b.label + ' 💙', L.sx, L.sy - 6, `900 ${fz + 8}px ${FONT}`, 'rgba(30,110,220,0.95)', '#ffffff', 14, fz + 22); continue; } if (L.b.owner && L.b.type === 'tower') { pill('🕰️ ' + L.b.label, L.sx, L.sy, `900 ${fz + 3}px ${FONT}`, 'rgba(120,70,30,0.95)', '#ffe2a8', 11, fz + 14); continue; } pill((gold ? '⭐ ' : '') + (L.b.nick || L.b.label), L.sx, L.sy, `800 ${fz}px ${FONT}`, gold ? 'rgba(255,200,58,0.95)' : 'rgba(14,16,26,0.82)', gold ? INK : '#ffffff', 8, fz + 10); }
@@ -1225,7 +1276,7 @@ function frame(now) {
   for (const p of people.values()) walk(p, dt);
   for (let i = 0; i < cars.length; i++) { const c = cars[i]; c.t += c.dir * c.v * dt; if (c.t < -1.5 || c.t > N + 1.5) cars[i] = newCar(true); }
   updateCam(dt);
-  eventsTick(dt); prunePeople(); rainTick(); towerTick();
+  eventsTick(dt); fireTick(dt); prunePeople(); rainTick(); towerTick();
   sky(); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); X.save(); X.translate(540, 250); X.scale(HUD_S, HUD_S); X.translate(-540, -250); hud(); X.restore();
   if (T - lastSave > 2) { lastSave = T; save(); }
 }
