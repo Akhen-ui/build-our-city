@@ -69,8 +69,8 @@ function save(now) { if (!dirty && !now) return; dirty = false; try { localStora
 const used = () => Object.keys(S.plots).length;
 
 /* ---------------- building catalog ---------------- */
-const BUILD = { house: ['🏠', 'house', 'houses'], watch: ['🏰', 'watchtower', 'watchtowers'], tower: ['🕰️', 'clock tower', 'clock towers'], donut: ['🍩', 'donut tower', 'donut towers'],
-  heart: ['💖', 'heart skyscraper', 'heart skyscrapers'], park: ['🌳', 'park', 'parks'], shop: ['🏪', 'shop', 'shops'], office: ['🏢', 'office tower', 'office towers'], fountain: ['⛲', 'fountain plaza', 'plazas'] };
+const BUILD = { house: ['🏠', 'house', 'houses'], watch: ['🗼', 'sky tower', 'sky towers'], tower: ['🕰️', 'clock tower', 'clock towers'], donut: ['🍩', 'donut tower', 'donut towers'],
+  heart: ['🏙️', 'skyscraper', 'skyscrapers'], park: ['🌳', 'park', 'parks'], shop: ['🏪', 'shop', 'shops'], office: ['🏢', 'office tower', 'office towers'], fountain: ['⛲', 'fountain plaza', 'plazas'] };
 const LIKE_BUILDS = ['park', 'shop', 'office', 'fountain', 'shop', 'park', 'office', 'shop'];
 const needFor = (n) => 300 + n * 100;                     // likes needed for the n-th like-building (1 like = 1 point, 1 comment = 3)
 const SHOP_KINDS = ['Bakery', 'Cafe', 'Arcade', 'Flowers', 'Books', 'Pizza', 'Toys', 'Ice Cream', 'Records', 'Gym', 'Noodles', 'Games'];
@@ -232,7 +232,7 @@ function toast(text, col = '#ffffff') { toasts.unshift({ text, col, t: T }); if 
 const CX = 540, CY = 1180, FIT_Z = W / (N * TW) * 0.96;
 const cam = { x: 0, y: MID * TH, z: FIT_Z }, camT = { x: 0, y: MID * TH, z: FIT_Z };
 const focusQ = []; let focus = null, tourT = 0;
-const plotCenter = (i) => iso(PLOTS[i].gx + .5, PLOTS[i].gy + .5);
+const plotCenter = (i) => { const b = typeof S !== 'undefined' && S.plots ? S.plots[i] : null; if (b && b.type === 'part' && S.plots[b.of]) return plotCenter(b.of); if (b && b.big) return iso(b.c[0], b.c[1]); return iso(PLOTS[i].gx + .5, PLOTS[i].gy + .5); };
 function focusOn(i, text, dur = 4) { if (i < 0 || i == null) return; focusQ.push({ i, text, dur }); if (focusQ.length > 6) focusQ.splice(0, focusQ.length - 6); }
 function updateCam(dt) {
   if (focus && T > focus.until) focus = null;
@@ -280,7 +280,7 @@ function buildGround() {
 }
 
 /* ---------------- buildings (each drawn once into its own little picture) ---------------- */
-function bh(b) { return ({ house: 30 + (b.floors - 1) * 24 + (b.floors <= 2 ? 30 : 16), shop: 64, park: 70, fountain: 60, office: 200, watch: 175, tower: 255, donut: 250, heart: 360 })[b.type] || 60; }
+function bh(b) { if (b.big) return 600; if (b.type === 'part') return 0; return ({ house: 30 + (b.floors - 1) * 24 + (b.floors <= 2 ? 30 : 16), shop: 64, park: 70, fountain: 60, office: 200, watch: 235, tower: 262, donut: 250, heart: 360 })[b.type] || 60; }
 const SPR = new Map();
 function spriteFor(i, b) {
   const key = [b.type, b.floors, b.col, b.star ? 1 : 0, S.night ? 1 : 0, b.char ? 1 : 0, b.gold ? 1 : 0].join('|'), hit = SPR.get(i);
@@ -342,15 +342,20 @@ function spriteFor(i, b) {
     g.fillStyle = night ? '#3a7ab0' : '#6ac8f0'; g.beginPath(); g.ellipse(x, y - 2, 32, 15, 0, 0, 7); g.fill(); g.fillStyle = '#c8ccd4'; g.fillRect(x - 4, y - 34, 8, 32);
     g.strokeStyle = 'rgba(190,235,255,0.9)'; g.lineWidth = 3; for (const d of [-1, 1]) { g.beginPath(); g.moveTo(x, y - 34); g.quadraticCurveTo(x + d * 18, y - 52, x + d * 24, y - 8); g.stroke(); }
     tree(.15, .5, .8); tree(.85, .5, .8);
-  } else if (b.type === 'watch') {
-    shadow(.3); box(.3, 0, 130, '#8f8a84', 4, 1, .5); const q = box(.26, 130, 142, '#a39d96');
-    for (const [u, v] of [[.26, .26], [.64, .26], [.26, .64], [.64, .64]]) boxR(u, v, u + .1, v + .1, 142, 158, '#a39d96');
-    const t = up(li(.5, .5), 156); g.strokeStyle = INK; g.lineWidth = 3; g.beginPath(); g.moveTo(...t); g.lineTo(t[0], t[1] - 36); g.stroke(); g.fillStyle = PINK; g.beginPath(); g.moveTo(t[0], t[1] - 36); g.lineTo(t[0] + 26, t[1] - 28); g.lineTo(t[0], t[1] - 20); g.closePath(); g.fill(); g.stroke();
-  } else if (b.type === 'tower') {
-    shadow(.28); const q = box(.28, 0, 200, '#c8b48a', 6, 1, .5);
-    const mL = [(q.D[0] + q.Cc[0]) / 2, (q.D[1] + q.Cc[1]) / 2 - 172]; g.fillStyle = '#fff8e8'; g.strokeStyle = INK; g.lineWidth = 2.5; g.beginPath(); g.ellipse(mL[0], mL[1], 15, 17, -0.45, 0, 7); g.fill(); g.stroke();
-    g.beginPath(); g.moveTo(...mL); g.lineTo(mL[0], mL[1] - 11); g.moveTo(...mL); g.lineTo(mL[0] + 8, mL[1] + 2); g.stroke();
-    const ap = up(li(.5, .5), 252); poly([up(q.D, 200), up(q.A, 200), ap], '#6a4a32'); poly([up(q.A, 200), up(q.B, 200), ap], '#6a4a32'); poly([up(q.B, 200), up(q.Cc, 200), ap], '#4a3222'); poly([up(q.Cc, 200), up(q.D, 200), ap], '#5a3e2a');
+  } else if (b.type === 'watch') {   // modern observation tower: slim concrete shaft, glass sky deck, antenna
+    shadow(.32); boxR(.4, .4, .6, .6, 0, 150, '#c9ccd2', 0, 0, 0);
+    const lift = up(li(.6, .5), 0); g.fillStyle = night ? 'rgba(255,220,140,0.8)' : 'rgba(150,200,240,0.7)'; g.fillRect(lift[0] - 2, lift[1] - 148, 4, 140);
+    boxR(.24, .24, .76, .76, 150, 156, '#e8eaee'); boxR(.22, .22, .78, .78, 156, 178, night ? '#ffcf7a' : '#7ec4ee', 1, 6, night ? .9 : .7); boxR(.26, .26, .74, .74, 178, 186, '#e8eaee');
+    boxR(.36, .36, .64, .64, 186, 200, '#b8bcc4'); const t = up(li(.5, .5), 200); g.strokeStyle = '#d8dce4'; g.lineWidth = 4; g.beginPath(); g.moveTo(...t); g.lineTo(t[0], t[1] - 32); g.stroke();
+    g.fillStyle = '#ff4a4a'; g.beginPath(); g.arc(t[0], t[1] - 34, 3.5, 0, 7); g.fill();
+  } else if (b.type === 'tower') {   // modern clock tower: dark glass shaft in a pale stone frame, big clock, lit crown
+    shadow(.28); const q = box(.28, 0, 196, night ? '#2c3e58' : '#4a6a90', 8, 2, night ? .7 : .55);
+    for (const [u0, v0, u1, v1] of [[.26, .26, .32, .32], [.68, .26, .74, .32], [.26, .68, .32, .74], [.68, .68, .74, .74]]) boxR(u0, v0, u1, v1, 0, 214, '#e6dccb');
+    boxR(.26, .26, .74, .74, 196, 214, '#e6dccb'); boxR(.32, .32, .68, .68, 214, 222, night ? '#ffe2a0' : '#fff4d8');
+    const mL = [(q.D[0] + q.Cc[0]) / 2, (q.D[1] + q.Cc[1]) / 2 - 168]; g.fillStyle = '#fffaf0'; g.strokeStyle = INK; g.lineWidth = 2.5; g.beginPath(); g.ellipse(mL[0], mL[1], 17, 19, -0.45, 0, 7); g.fill(); g.stroke();
+    g.strokeStyle = '#c8a050'; g.lineWidth = 2; g.beginPath(); g.ellipse(mL[0], mL[1], 13, 15, -0.45, 0, 7); g.stroke(); g.strokeStyle = INK; g.lineWidth = 2.5;
+    g.beginPath(); g.moveTo(...mL); g.lineTo(mL[0], mL[1] - 12); g.moveTo(...mL); g.lineTo(mL[0] + 8, mL[1] + 2); g.stroke();
+    const sp = up(li(.5, .5), 222); g.strokeStyle = '#e6dccb'; g.lineWidth = 4; g.beginPath(); g.moveTo(...sp); g.lineTo(sp[0], sp[1] - 36); g.stroke(); g.fillStyle = '#ffd84a'; g.beginPath(); g.arc(sp[0], sp[1] - 38, 4, 0, 7); g.fill();
   } else if (b.type === 'donut') {
     shadow(.28); const q = box(.28, 0, 180, '#e8a0c0', 5, 1, .5);
     for (let k = 0; k < 14; k++) { const s = rand(), zz = 20 + rand() * 150, P = rand() < .5 ? [q.D, q.Cc] : [q.Cc, q.B], x = P[0][0] + (P[1][0] - P[0][0]) * s, y = P[0][1] + (P[1][1] - P[0][1]) * s - zz; g.fillStyle = pick([YEL, TEAL, '#ffffff', BLUE]); g.fillRect(x - 3, y - 2, 7, 4); }
@@ -511,13 +516,14 @@ function onGift(u, gift, coins, count = 1) {
     toast(r.made ? `🏠 @${p.name} got a house!` : `⬆️ @${p.name}'s house grew to ${S.plots[r.i].floors} floors!`, '#ffe9a8'); chord([784, 988]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: r.made ? 'newhouse' : 'house' }); return;
   }
   const type = G.build || 'heart'; let last = -1, made = 0;
-  for (let k = 0; k < Math.min(count, 3); k++) { const i = build(type, { owner: p.id, label: p.name }); if (i >= 0) { last = i; made++; } }
+  if (type === 'heart') { const i = buildMega(p); if (i >= 0) { last = i; made = 1; } }
+  else for (let k = 0; k < Math.min(count, 3); k++) { const i = build(type, { owner: p.id, label: p.name }); if (i >= 0) { last = i; made++; } }
   const [ic, one, many] = BUILD[type];
   toast(made ? `${ic} @${p.name} built ${made > 1 ? made + ' ' + many : 'a ' + one}!` : `🎁 @${p.name} sent ${name}!`, '#ffe9a8');
   if (last >= 0) focusOn(last, `${ic} ${p.name}'s ${one}`, type === 'heart' ? 5 : 4);
   if (type === 'tower' && made) { [0, 900, 1800].forEach(d => setTimeout(() => bell(196), d)); chimes.push({ i: last, t: T }); const r = growHouse(p, 1); if (r) toast(`🕰️ Bonus: @${p.name}'s house +1 floor!`, '#ffe9a8'); }
   if (type === 'heart' && made) { const r = growHouse(p, 2); if (r) { S.plots[r.i].gold = true; SPR.delete(r.i); toast(`💙 Bonus: @${p.name}'s house +2 floors and a golden roof!`, '#9ad8ff'); } }
-  if (type === 'heart') { p.crown = true; fireT = T; rainbowT = T; shakeT = T; chord([523, 659, 784, 1047], 0.3); say(`Wow! Thank you so much, ${sn}, for ${thing}! A giant heart skyscraper, and fireworks for everyone!`); }
+  if (type === 'heart') { p.crown = true; fireT = T; rainbowT = T; shakeT = T; chord([523, 659, 784, 1047], 0.3); say(`Wow! Thank you so much, ${sn}, for ${thing}! A giant skyscraper, and fireworks for everyone!`); }
   else if (type === 'watch') { chord([784, 988]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type }); }
   else { chord([659, 880, 1175]); say(`Thank you, ${sn}, for ${thing}! ${type === 'tower' ? 'A brand new clock tower!' : 'Look at that donut tower!'}`); }
 }
@@ -616,7 +622,7 @@ function startEvent(type, by) {
   if (cev) abortEvent();
   const I = EV_INFO[type], e = Object.assign({ type, t: T, end: T + I.dur, by }, I);
   if (type === 'fire' || type === 'dragon' || type === 'ufo') {
-    const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !['park', 'fountain'].includes(S.plots[i].type));
+    const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !S.plots[i].big && !['park', 'fountain', 'part'].includes(S.plots[i].type));
     const tall = ks.filter(i => ['watch', 'tower', 'donut', 'heart', 'office'].includes(S.plots[i].type)), homes = ks.filter(i => S.plots[i].type === 'house'), owned = homes.filter(i => S.plots[i].owner);
     const pool = type === 'ufo' ? (owned.length ? owned : homes) : type === 'dragon' ? (tall.length ? tall : ks) : (owned.length && Math.random() < 0.7 ? owned : ks);
     if (!pool.length) { toast(`${I.icon} Nothing to ${type === 'ufo' ? 'move' : 'burn'} yet!`); return false; }
@@ -829,7 +835,7 @@ function eventCard() {
 /* ---------------- Ice Cream Cone = start a fire (griefing, but nobody loses a house) ---------------- */
 function giftFire(p, count) { if (nuke) return; for (let k = 0; k < Math.min(count, 3); k++) lightFire(p.name); }
 function lightFire(by) {
-  const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !burning(i) && !['park', 'fountain'].includes(S.plots[i].type));
+  const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !burning(i) && !S.plots[i].big && !['park', 'fountain', 'part'].includes(S.plots[i].type));
   if (!ks.length) { toast(`🔥 @${by}'s fire had nothing to burn!`); return; }
   const others = ks.filter(i => S.plots[i].owner && S.plots[i].nick !== by), i = pick(others.length ? others : ks);
   toast(`🔥 @${by} set ${bName(S.plots[i])} on fire!`, '#ff8a5a'); startFire(i, by, true);
@@ -928,10 +934,10 @@ function xmasLights(b, wx, wy, i) {
 }
 let hideCache = { t: -1, set: new Set() };
 function hidesHouse(i, b) {
-  if (b.type === 'house' || bh(b) < 100) return false;
+  if (b.type === 'house' || b.type === 'part' || bh(b) < 100) return false;
   if (hideCache.t !== T) { hideCache = { t: T, set: new Set() };
     const homes = Object.keys(S.plots).filter(k => S.plots[k].type === 'house' && !S.plots[k].hidden).map(Number);
-    for (const k in S.plots) { const tb = S.plots[k]; if (tb.type === 'house' || bh(tb) < 100) continue; const pi = PLOTS[k], [cx, cy] = plotCenter(+k), H = bh(tb);
+    for (const k in S.plots) { const tb = S.plots[k]; if (tb.type === 'house' || tb.type === 'part' || bh(tb) < 100) continue; const pi = PLOTS[k], [cx, cy] = plotCenter(+k), H = bh(tb);
       for (const j of homes) { const pj = PLOTS[j]; if (pj.gx + pj.gy >= pi.gx + pi.gy) continue; const [hx, hy] = plotCenter(j);
         if (Math.abs(hx - cx) < TW * 0.7 && hy < cy && hy > cy - H + 10) { hideCache.set.add(+k); break; } } } }
   return hideCache.set.has(i);
@@ -1121,6 +1127,54 @@ function houseFire(i, b, wx, wy, f) {
   if (Math.random() < 0.5 * str) { const q = pick(tongues); evParts.push({ k: 'ember', x: q.p[0], y: q.p[1] - 20, vx: rnd(-20, 30), vy: rnd(-120, -70), t: T, life: rnd(0.8, 1.6) }); }
 }
 
+/* ---------------- Hand Heart = a 2x2 modern supertall (moves or removes houses to make room) ---------------- */
+const PIDX = {}; PLOTS.forEach((q, i) => { PIDX[q.gy * N + q.gx] = i; });
+function buildMega(p) {
+  if (nuke) return -1; let best = null;
+  for (const q of PLOTS) { if (q.gx % (BS + 1) > BS - 1 || q.gy % (BS + 1) > BS - 1) continue;   // the 2x2 must sit inside one block
+    const cells = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([dx, dy]) => PIDX[(q.gy + dy) * N + q.gx + dx]); if (cells.some(c => c == null)) continue;
+    if (cells.some(c => S.plots[c] && S.plots[c].owner && S.plots[c].type !== 'house')) continue;   // never on gift buildings
+    if (cells.some(c => burning(c) || (S.plots[c] && S.plots[c].hidden))) continue;
+    const cost = cells.reduce((a, c) => a + (S.plots[c] ? (S.plots[c].type === 'house' ? 3 : 1) : 0), 0) + (q.gx + q.gy) * 0.6;   // prefer the back (top) of the city so it never hides houses
+    if (!best || cost < best.cost) best = { q, cells, cost }; }
+  if (!best) return -1;
+  const { q, cells } = best, main = cells[3]; let moved = 0, lost = 0;
+  for (const c of cells) { const b = S.plots[c]; if (!b) continue; delete S.plots[c]; SPR.delete(c);
+    if (b.type === 'house') { const free = ORDER.filter(i => !S.plots[i] && !cells.includes(i)); const spare = free.length ? null : Object.keys(S.plots).map(Number).find(i => !S.plots[i].owner && !cells.includes(i));
+      const to = free.length ? free[0] : spare; if (to != null) { if (spare != null) { delete S.plots[spare]; SPR.delete(spare); } S.plots[to] = b; b.t = T; pops.push({ i: to, t: T }); if (b.owner) S.owners[b.owner] = to; moved++; }
+      else { if (b.owner && S.owners[b.owner] === c) delete S.owners[b.owner]; lost++; } } }
+  S.plots[main] = { type: 'heart', big: cells.slice(0, 3), c: [q.gx + 1, q.gy + 1], owner: p.id, label: p.name, t: T, col: 0, floors: 1 };
+  for (const c of cells.slice(0, 3)) S.plots[c] = { type: 'part', of: main, owner: p.id, t: T };
+  dirty = true; if (moved || lost) toast(`🏗️ Made room for the tower: ${moved} house${moved === 1 ? '' : 's'} moved${lost ? `, ${lost} removed` : ''}`, '#9ad8ff');
+  return main;
+}
+function drawMega(i, b) {
+  const q = PLOTS[b.big[0]], O = iso(q.gx, q.gy), age = T - b.t, k = age < 1.2 ? ease(clamp(age / 1.2)) : 1, night = S.night;
+  const P = (u, v, h) => [O[0] + (u - v) * TW / 2, O[1] + (u + v) * TH / 2 - h * k];
+  const quad = (pts, fill, st = true) => { X.beginPath(); X.moveTo(...pts[0]); for (const pt of pts.slice(1)) X.lineTo(...pt); X.closePath(); X.fillStyle = fill; X.fill(); if (st) { X.strokeStyle = 'rgba(8,10,18,0.5)'; X.lineWidth = 2; X.stroke(); } };
+  let seed = hash('mega' + i); const rand = () => ((seed = Math.imul(seed ^ (seed >>> 15), 2246822507) >>> 0) % 1000) / 1000;
+  const glass = (z0, z1, c1, c2) => { const gr = X.createLinearGradient(0, P(1, 1, z1)[1], 0, P(1, 1, z0)[1]); gr.addColorStop(0, c1); gr.addColorStop(1, c2); return gr; };
+  const box = (u0, v0, u1, v1, z0, z1, L, R, Tp, win) => {
+    quad([P(u0, v1, z0), P(u1, v1, z0), P(u1, v1, z1), P(u0, v1, z1)], L); quad([P(u1, v1, z0), P(u1, v0, z0), P(u1, v0, z1), P(u1, v1, z1)], R); quad([P(u0, v0, z1), P(u1, v0, z1), P(u1, v1, z1), P(u0, v1, z1)], Tp);
+    if (win) { const rows = Math.max(1, Math.floor((z1 - z0) / 14)), cols = Math.round((u1 - u0) * 6);
+      for (const [a, c] of [[[u0, v1], [u1, v1]], [[u1, v1], [u1, v0]]]) for (let r2 = 0; r2 < rows; r2++) for (let cc = 0; cc < cols; cc++) { if (rand() > (night ? 0.55 : 0.35)) continue;
+        const t0 = (cc + .2) / cols, t1 = (cc + .8) / cols, zA = z0 + r2 * 14 + 4, zB = zA + 7, ua = a[0] + (c[0] - a[0]) * t0, va = a[1] + (c[1] - a[1]) * t0, ub = a[0] + (c[0] - a[0]) * t1, vb = a[1] + (c[1] - a[1]) * t1;
+        quad([P(ua, va, zA), P(ub, vb, zA), P(ub, vb, zB), P(ua, va, zB)], night ? 'rgba(255,214,130,0.85)' : 'rgba(225,245,255,0.55)', false); } }
+  };
+  const see = hidesHouse(i, b); X.save(); if (see) X.globalAlpha = 0.4;
+  quad([P(.05, .05, 0), P(1.95, .05, 0), P(1.95, 1.95, 0), P(.05, 1.95, 0)], 'rgba(0,0,0,0.3)', false);
+  box(.1, .1, 1.9, 1.9, 0, 6, '#b8bcc4', '#9aa0aa', '#d8dce2');
+  box(.22, .22, 1.78, 1.78, 6, 48, night ? '#24344e' : '#3f6488', night ? '#1a2638' : '#2e4c6c', '#c8d0da', true);
+  box(.18, .18, 1.82, 1.82, 48, 54, '#e8ecf0', '#c8ccd4', '#f2f4f6');
+  box(.46, .46, 1.54, 1.54, 54, 330, glass(54, 330, night ? '#3a5a88' : '#9ad0f0', night ? '#16243c' : '#4a7cb0'), glass(54, 330, night ? '#2a4468' : '#6aa8d8', night ? '#0e1a2c' : '#30608e'), '#dfe8f0', true);
+  box(.58, .58, 1.42, 1.42, 330, 440, glass(330, 440, night ? '#3e6090' : '#a6d8f4', night ? '#1a2a44' : '#5288bc'), glass(330, 440, night ? '#2e4a70' : '#78b2de', night ? '#122036' : '#3a6a98'), '#e8eef4', true);
+  box(.7, .7, 1.3, 1.3, 440, 520, glass(440, 520, night ? '#4266a0' : '#b2def6', night ? '#1e3050' : '#5c94c8'), glass(440, 520, night ? '#32507a' : '#86bce4', night ? '#16263e' : '#4474a4'), '#eef2f6', true);
+  const band = night ? `rgba(120,230,255,${0.75 + 0.25 * Math.sin(T * 2)})` : '#cfefff'; box(.76, .76, 1.24, 1.24, 520, 540, band, band, '#f4f8fa');
+  const sp = P(1, 1, 540), tip = P(1, 1, 640); X.strokeStyle = '#dfe6ee'; X.lineWidth = 5; X.beginPath(); X.moveTo(...sp); X.lineTo(...tip); X.stroke();
+  X.fillStyle = Math.floor(T * 1.5) % 2 ? '#ff3a3a' : '#7a1a1a'; X.beginPath(); X.arc(tip[0], tip[1], 5, 0, 7); X.fill();
+  X.restore();
+}
+
 /* ---------------- TikFinity connection ---------------- */
 let wsState = 'connecting', sock = null;
 function userOf(d) { const u = d.user || d; const id = String(u.uniqueId || d.uniqueId || u.userId || d.userId || u.nickname || 'viewer'); return { id, nick: u.nickname || d.nickname || id }; }
@@ -1226,7 +1280,7 @@ function world(dt) {
   // visible area in world units, for skipping off-screen things
   const vx0 = cam.x - CX / z - 200, vx1 = cam.x + (W - CX) / z + 200, vy0 = cam.y - CY / z - 100, vy1 = cam.y + (H - CY) / z + 450;
   const items = [];
-  for (const k in S.plots) { const i = +k, pl = PLOTS[i], [wx, wy] = iso(pl.gx, pl.gy); if (S.plots[k].hidden || wx < vx0 || wx > vx1 || wy < vy0 || wy > vy1) continue; items.push({ d: pl.gx + pl.gy + 1.6, f: () => drawBuilding(i, wx, wy) }); }
+  for (const k in S.plots) { const i = +k, pl = PLOTS[i], [wx, wy] = iso(pl.gx, pl.gy); if (S.plots[k].hidden || S.plots[k].type === 'part' || wx < vx0 - 200 || wx > vx1 + 200 || wy < vy0 || wy > vy1 + 300) continue; items.push({ d: pl.gx + pl.gy + 1.6, f: () => drawBuilding(i, wx, wy) }); }
   for (const c of cars) { const [gx, gy] = carPos(c); items.push({ d: gx + gy, f: () => drawCar(c) }); }
   for (const p of people.values()) items.push({ d: p.gx + p.gy, f: () => drawPerson(p) });
   items.sort((a, b) => a.d - b.d); for (const it of items) it.f();
@@ -1235,6 +1289,7 @@ function world(dt) {
   X.restore();
 }
 function drawBuilding(i, wx, wy) {
+  if (S.plots[i].big) return drawMega(i, S.plots[i]);
   const b = S.plots[i], s = spriteFor(i, b), age = T - b.t, k = age < 0.6 ? ease(clamp(age / 0.6)) * (1 + 0.2 * Math.sin(age * 12) * (1 - age / 0.6)) : 1;
   let ox = 0, oy = 0, sk = 0; const qk = quakeK(); if (qk) { ox = Math.sin(T * 31 + i * 1.7) * 2.5 * qk; oy = Math.sin(T * 38 + i) * 3 * qk; }
   if (cev && cev.type === 'tornado' && cev.pos) { const pl = PLOTS[i], d = Math.hypot(pl.gx + .5 - cev.pos[0], pl.gy + .5 - cev.pos[1]); if (d < 2.6) sk = Math.sin(T * 12 + i) * 0.14 * (1 - d / 2.6); }
