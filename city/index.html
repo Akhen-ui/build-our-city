@@ -307,7 +307,7 @@ function spriteFor(i, b) {
   }
   const shadow = (m) => poly([li(m - .05, m - .05), li(1 - m + .08, m - .05), li(1 - m + .08, 1 - m + .08), li(m - .05, 1 - m + .08)], 'rgba(0,0,0,0.32)', false);
   const tree = (u, v, s) => { const [x, y] = li(u, v); g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(x, y, 16 * s, 8 * s, 0, 0, 7); g.fill(); g.fillStyle = '#5a3a28'; g.fillRect(x - 3 * s, y - 18 * s, 6 * s, 18 * s);
-    const leaf = night ? '#2f6a3e' : '#3fa055'; g.fillStyle = leaf; g.strokeStyle = 'rgba(8,10,18,0.55)'; g.lineWidth = 2; g.beginPath(); g.arc(x, y - 30 * s, 17 * s, 0, 7); g.fill(); g.stroke(); g.fillStyle = shade(leaf, 1.25); g.beginPath(); g.arc(x - 5 * s, y - 35 * s, 7 * s, 0, 7); g.fill(); };
+    const leaf = weather.type === 'fall' ? pick(night ? ['#a8502a', '#9a6a24'] : ['#e8823a', '#d8a83a', '#c8502a']) : night ? '#2f6a3e' : '#3fa055'; g.fillStyle = leaf; g.strokeStyle = 'rgba(8,10,18,0.55)'; g.lineWidth = 2; g.beginPath(); g.arc(x, y - 30 * s, 17 * s, 0, 7); g.fill(); g.stroke(); g.fillStyle = shade(leaf, 1.25); g.beginPath(); g.arc(x - 5 * s, y - 35 * s, 7 * s, 0, 7); g.fill(); };
   const star = (x, y, r, col) => { g.beginPath(); for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr2 = k % 2 ? r * .45 : r; g.lineTo(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2); } g.closePath(); g.fillStyle = col; g.fill(); g.strokeStyle = INK; g.lineWidth = 2.5; g.stroke(); };
   const topCenter = (m, z) => { const p = li(.5, .5); return [p[0], p[1] - z]; };
 
@@ -460,11 +460,11 @@ for (let i = 0; i < 14; i++) cars.push(newCar(false));
 const carPos = (c) => { const lane = c.dir > 0 ? .68 : .32; return c.ax === 'x' ? [c.t, c.r + lane] : [c.r + lane, c.t]; };
 
 /* ---------------- events from TikTok ---------------- */
-const WEATHER = { sun: { icon: '☀️', label: 'Clear' }, rain: { icon: '🌧️', label: 'Rain' }, snow: { icon: '❄️', label: 'Snow' }, storm: { icon: '⛈️', label: 'Storm' }, wind: { icon: '🌬️', label: 'Windy' } };
-const WORDS = [[/\b(rain|rainy)\b/i, 'rain'], [/\b(snow|snowy)\b/i, 'snow'], [/\b(sun|sunny|sunshine|clear)\b/i, 'sun'], [/\b(storm|thunder|lightning)\b/i, 'storm'], [/\b(wind|windy)\b/i, 'wind'], [/\bnight\b/i, 'night'], [/\bday\b/i, 'day']];
+const WEATHER = { sun: { icon: '☀️', label: 'Clear' }, rain: { icon: '🌧️', label: 'Rain' }, snow: { icon: '❄️', label: 'Snow' }, storm: { icon: '⛈️', label: 'Storm' }, wind: { icon: '🌬️', label: 'Windy' }, fall: { icon: '🍂', label: 'Autumn' } };
+const WORDS = [[/\b(rain|rainy)\b/i, 'rain'], [/\b(snow|snowy)\b/i, 'snow'], [/\b(sun|sunny|sunshine|clear)\b/i, 'sun'], [/\b(storm|thunder|lightning)\b/i, 'storm'], [/\b(wind|windy)\b/i, 'wind'], [/\b(fall|autumn)\b/i, 'fall'], [/\bnight\b/i, 'night'], [/\bday\b/i, 'day']];
 function setWeather(type, by) {
   if (type === 'night' || type === 'day') { const n = type === 'night'; if (S.night !== n) { S.night = n; SPR.clear(); ground = null; dirty = true; toast(`${n ? '🌙 Night' : '☀️ Day'} time${by ? ' — by @' + by : ''}`); return true; } return false; }
-  if (weather.type !== type) { weather.type = type; weather.k = Math.max(weather.k, 0.45); S.weather = type; dirty = true; toast(`${WEATHER[type].icon} ${WEATHER[type].label}${by ? ' — by @' + by : ''}`, '#bfe8ff'); beep(880, 0.08); return true; }
+  if (weather.type !== type) { if (type === 'fall' || weather.type === 'fall') SPR.clear(); weather.type = type; weather.k = Math.max(weather.k, 0.45); S.weather = type; dirty = true; toast(`${WEATHER[type].icon} ${WEATHER[type].label}${by ? ' — by @' + by : ''}`, '#bfe8ff'); beep(880, 0.08); return true; }
   weather.k = clamp(weather.k + 0.08); return false;
 }
 const HOSTS = String(Q.get('host') || 'nowyouknowanimated,khen_mo').toLowerCase().split(',').map(x => x.trim().replace(/^@/, ''));   // only these accounts can use ! commands
@@ -1153,7 +1153,7 @@ function buildMega(p) {
       else { if (b.owner && S.owners[b.owner] === c) delete S.owners[b.owner]; lost++; } } }
   S.plots[main] = { type: 'heart', big: cells.slice(0, 3), c: [q.gx + 1, q.gy + 1], owner: p.id, label: p.name, t: T, col: 0, floors: 1 };
   for (const c of cells.slice(0, 3)) S.plots[c] = { type: 'part', of: main, owner: p.id, t: T };
-  dirty = true; if (moved || lost) toast(`🏗️ Made room for the tower: ${moved} house${moved === 1 ? '' : 's'} moved${lost ? `, ${lost} removed` : ''}`, '#9ad8ff');
+  dirty = true;
   return main;
 }
 function drawMega(i, b) {
@@ -1247,7 +1247,7 @@ addEventListener('keydown', (e) => {
 const STARS = [...Array(110)].map(() => [Math.random() * W, Math.random() * 1300, Math.random() * 2 + 1, Math.random() * 6]);
 function sky() {
   const grey = weather.type === 'storm' ? weather.k : weather.type === 'rain' || weather.type === 'snow' ? weather.k * 0.5 : 0;
-  const g = X.createLinearGradient(0, 0, 0, H); g.addColorStop(0, mix(mix('#4aa0e8', '#6a7684', grey), '#060814', nightK)); g.addColorStop(1, mix(mix('#bfe2f8', '#9aa4ae', grey), '#1a2140', nightK));
+  const fallK = weather.type === 'fall' ? 0.55 : 0; const g = X.createLinearGradient(0, 0, 0, H); g.addColorStop(0, mix(mix(mix('#4aa0e8', '#e8a060', fallK), '#6a7684', grey), '#060814', nightK)); g.addColorStop(1, mix(mix(mix('#bfe2f8', '#ffd8a8', fallK), '#9aa4ae', grey), '#1a2140', nightK));
   X.fillStyle = g; X.fillRect(0, 0, W, H);
   if (nightK > 0.05) { X.fillStyle = '#ffffff'; for (const [x, y, s, p] of STARS) { X.globalAlpha = nightK * (0.4 + 0.6 * Math.abs(Math.sin(T * 1.5 + p))) * (1 - grey); X.fillRect(x, y, s, s); } X.globalAlpha = 1; }
 }
@@ -1345,17 +1345,43 @@ function labels() {   // name signs, name tags and speech bubbles (drawn at norm
     X.fillStyle = b.star ? GOLD : '#ffffff'; X.strokeStyle = INK; X.lineWidth = 5; rr(X, sx - tw / 2, by, tw, 56, 28); X.fill(); X.stroke();
     X.beginPath(); X.moveTo(sx - 12, by + 56); X.lineTo(sx, by + 74); X.lineTo(sx + 12, by + 56); X.fill(); X.stroke(); X.fillStyle = INK; X.textAlign = 'center'; X.fillText(focus.text, sx, by + 40, W - 60); X.restore(); } }
 }
-function weatherFx(dt) {
-  const k = weather.k, t = weather.type, wind = t === 'wind' ? 1 : t === 'storm' ? .6 : .1;
-  if (t === 'rain' || t === 'storm') { const n = Math.round((t === 'storm' ? 9 : 5) * (.3 + k)); for (let i = 0; i < n; i++) if (drops.length < 450) drops.push({ x: rnd(-100, W), y: rnd(-40, 0), v: rnd(1300, 1700) }); }
-  if (t === 'snow' && Math.random() < .7) for (let i = 0; i < 2; i++) if (flakes.length < 350) flakes.push({ x: rnd(-50, W + 50), y: -10, v: rnd(90, 160), s: rnd(3, 7), p: rnd(0, 6) });
-  if (t === 'wind' && Math.random() < .3 && flakes.length < 80) flakes.push({ x: -20, y: rnd(600, 1700), leaf: true, vx: rnd(500, 800) });
-  X.strokeStyle = 'rgba(200,230,255,0.6)'; X.lineWidth = 2.5; X.beginPath();
-  for (let i = drops.length - 1; i >= 0; i--) { const d = drops[i]; d.y += d.v * dt; d.x += d.v * dt * .18 * (1 + wind); X.moveTo(d.x, d.y); X.lineTo(d.x - 6, d.y - 28); if (d.y > H) drops.splice(i, 1); } X.stroke();
-  for (let i = flakes.length - 1; i >= 0; i--) { const f = flakes[i]; if (f.leaf) { f.x += f.vx * dt; X.fillStyle = '#7ac85a'; X.beginPath(); X.ellipse(f.x, f.y + Math.sin(T * 5 + i) * 6, 10, 5, T * 6 + i, 0, 7); X.fill(); if (f.x > W + 30) flakes.splice(i, 1); continue; }
-    f.y += f.v * dt; f.x += Math.sin(T * 2 + f.p) * .8; X.fillStyle = '#fff'; X.fillRect(f.x - f.s / 2, f.y - f.s / 2, f.s, f.s); if (f.y > H) flakes.splice(i, 1); }
-  if (t === 'storm' && Math.random() < .005 * (.5 + k)) { flashT = T; thunder(); }
-  if (T - flashT < .25) { X.fillStyle = `rgba(255,255,255,${.6 * (1 - (T - flashT) / .25)})`; X.fillRect(0, 0, W, H); }
+const clouds = [...Array(7)].map((_, k) => ({ x: rnd(-200, W), y: rnd(470, 900), s: rnd(0.7, 1.4), v: rnd(8, 18), p: k })), motes = [], gusts = [], ripples = [];
+function cloud(x, y, s, col) { X.fillStyle = col; X.beginPath(); for (const [dx, dy, r] of [[0, 0, 46], [44, 6, 38], [-44, 8, 34], [20, -22, 36], [-18, -16, 30]]) { X.moveTo(x + dx * s + r * s, y + dy * s); X.arc(x + dx * s, y + dy * s, r * s, 0, 7); } X.fill(); }
+function skyClouds(dt) {   // drifting clouds behind the city
+  const t = weather.type, wind = t === 'wind' ? 1 : t === 'storm' ? .7 : .1, cAl = t === 'sun' ? 0.32 : t === 'storm' ? 0.75 : t === 'fall' ? 0.4 : 0.55, cCol = t === 'storm' ? '70,76,92' : t === 'rain' ? '150,160,175' : t === 'fall' ? '255,226,190' : '255,255,255';
+  for (const c of clouds) { c.x += (c.v + wind * 40) * dt; if (c.x > W + 160) { c.x = -160; c.y = rnd(470, 900); } cloud(c.x, c.y + Math.sin(T * 0.2 + c.p) * 6, c.s, `rgba(${cCol},${cAl * (1 - nightK * 0.6)})`); }
+}
+function weatherFx(dt) {   // calm, relaxing weather: soft clouds, gentle rain with ripples, drifting snow, swirling wind, falling autumn leaves
+  const k = weather.k, t = weather.type, wind = t === 'wind' ? 1 : t === 'storm' ? .7 : t === 'fall' ? .35 : .08;
+  // drifting clouds (darker in rain/storm, warm in autumn, faint at night)
+  // sunny: soft light rays and floating motes
+  if (t === 'sun' && nightK < 0.5) { X.save(); X.globalCompositeOperation = 'lighter'; for (let r = 0; r < 4; r++) { const a = -0.5 + r * 0.22 + Math.sin(T * 0.1 + r) * 0.03, g = X.createLinearGradient(980, 460, 980 - Math.sin(a + 0.6) * 1400, 460 + Math.cos(a + 0.6) * 1400); g.addColorStop(0, `rgba(255,240,190,${0.1 * (1 - nightK)})`); g.addColorStop(1, 'rgba(255,240,190,0)'); X.fillStyle = g; X.beginPath(); X.moveTo(980, 460); X.lineTo(980 - Math.sin(a + 0.55) * 1500, 460 + Math.cos(a + 0.55) * 1500); X.lineTo(980 - Math.sin(a + 0.68) * 1500, 460 + Math.cos(a + 0.68) * 1500); X.closePath(); X.fill(); } X.restore(); }
+  if ((t === 'sun' || t === 'fall') && Math.random() < dt * 4 && motes.length < 40) motes.push({ x: rnd(0, W), y: rnd(700, 1800), t: T, p: rnd(0, 6) });
+  for (let n = motes.length - 1; n >= 0; n--) { const m = motes[n], a = T - m.t; if (a > 8) { motes.splice(n, 1); continue; } const al = Math.sin(a / 8 * Math.PI) * (nightK > 0.5 ? 0.9 : 0.55); X.fillStyle = nightK > 0.5 ? `rgba(220,255,150,${al})` : `rgba(255,248,210,${al})`; X.beginPath(); X.arc(m.x + Math.sin(T * 0.7 + m.p) * 20, m.y - a * 14, nightK > 0.5 ? 2.6 : 2, 0, 7); X.fill(); }
+  // rain: soft slanted streaks + little ripples on the ground
+  if (t === 'rain' || t === 'storm') { const n = Math.round((t === 'storm' ? 7 : 4) * (.3 + k)); for (let i = 0; i < n; i++) if (drops.length < 380) drops.push({ x: rnd(-150, W), y: rnd(-40, 300), v: rnd(1100, 1400), l: rnd(18, 30) });
+    if (Math.random() < dt * (t === 'storm' ? 10 : 6) && ripples.length < 30) ripples.push({ x: rnd(40, W - 40), y: rnd(1000, 1800), t: T }); }
+  X.strokeStyle = t === 'storm' ? 'rgba(190,210,235,0.45)' : 'rgba(205,228,250,0.4)'; X.lineWidth = 2; X.beginPath();
+  for (let i = drops.length - 1; i >= 0; i--) { const d = drops[i]; d.y += d.v * dt; d.x += d.v * dt * .15 * (1 + wind); X.moveTo(d.x, d.y); X.lineTo(d.x - d.l * .2 * (1 + wind), d.y - d.l); if (d.y > H) drops.splice(i, 1); } X.stroke();
+  for (let n = ripples.length - 1; n >= 0; n--) { const r = ripples[n], a = (T - r.t) / 0.9; if (a > 1) { ripples.splice(n, 1); continue; } X.strokeStyle = `rgba(210,232,255,${0.45 * (1 - a)})`; X.lineWidth = 1.5; X.beginPath(); X.ellipse(r.x, r.y, 4 + a * 14, 2 + a * 6, 0, 0, 7); X.stroke(); }
+  // snow: soft round flakes that sway and drift
+  if (t === 'snow' && Math.random() < .8) for (let i = 0; i < 2; i++) if (flakes.length < 300) flakes.push({ x: rnd(-50, W + 50), y: rnd(-20, 400), v: rnd(50, 110), s: rnd(2, 6), p: rnd(0, 6) });
+  // wind: flowing air streams + tumbling leaves
+  if (t === 'wind' || t === 'storm') { if (Math.random() < dt * (t === 'wind' ? 2.2 : 1) && gusts.length < 8) gusts.push({ y: rnd(560, 1750), t: T, len: rnd(1.6, 2.6), amp: rnd(14, 34), w: rnd(0.006, 0.012) }); }
+  for (let n = gusts.length - 1; n >= 0; n--) { const gq = gusts[n], a = (T - gq.t) / gq.len; if (a > 1) { gusts.splice(n, 1); continue; }
+    const head = -200 + a * (W + 600), tail = head - 420; X.save(); X.lineCap = 'round';
+    for (let s2 = 0; s2 < 2; s2++) { X.strokeStyle = `rgba(235,245,255,${(s2 ? 0.18 : 0.35) * Math.sin(a * Math.PI)})`; X.lineWidth = s2 ? 7 : 2.5; X.beginPath();
+      for (let x = tail; x <= head; x += 12) { const f = (x - tail) / 420, y = gq.y + s2 * 14 + Math.sin(x * gq.w + T * 2) * gq.amp * f; x === tail ? X.moveTo(x, y) : X.lineTo(x, y); }
+      if (!s2) { const cx = head - 30, cy = gq.y + Math.sin(head * gq.w + T * 2) * gq.amp; X.moveTo(head, cy); X.arc(cx, cy - 16, 16, 0.2, Math.PI * 1.6, true); } X.stroke(); } X.restore(); }
+  if ((t === 'wind' || t === 'fall') && Math.random() < (t === 'wind' ? .35 : .22) && flakes.length < 90) flakes.push(t === 'wind' ? { x: -20, y: rnd(600, 1700), leaf: true, vx: rnd(380, 620), vy: rnd(-20, 30), c: pick(['#7ac85a', '#a8d86a', '#e8b03a']), r: rnd(0, 6) } : { x: rnd(-40, W), y: rnd(440, 700), leaf: true, vx: rnd(30, 90), vy: rnd(60, 110), c: pick(['#e8823a', '#d8a83a', '#c8502a', '#f0c060']), r: rnd(0, 6) });
+  for (let i = flakes.length - 1; i >= 0; i--) { const f = flakes[i];
+    if (f.leaf) { f.x += f.vx * dt; f.y += (f.vy || 0) * dt + Math.sin(T * 2.4 + i) * 0.6; f.r += dt * 2.5; X.save(); X.translate(f.x, f.y); X.rotate(f.r); X.scale(1, Math.abs(Math.cos(f.r * 1.3)) * 0.8 + 0.2); X.fillStyle = f.c || '#7ac85a'; X.beginPath(); X.ellipse(0, 0, 9, 4.5, 0, 0, 7); X.fill(); X.strokeStyle = 'rgba(80,40,10,0.5)'; X.lineWidth = 1; X.beginPath(); X.moveTo(-8, 0); X.lineTo(8, 0); X.stroke(); X.restore(); if (f.x > W + 30 || f.y > H + 20) flakes.splice(i, 1); continue; }
+    f.y += f.v * dt; f.x += Math.sin(T * 1.2 + f.p) * .5 + wind * 0.6; X.fillStyle = 'rgba(255,255,255,0.9)'; X.beginPath(); X.arc(f.x, f.y, f.s / 2 + 0.6, 0, 7); X.fill(); if (f.y > H) flakes.splice(i, 1); }
+  // storm: occasional soft lightning flash
+  if (t === 'storm' && Math.random() < .004 * (.5 + k)) { flashT = T; thunder(); }
+  if (T - flashT < .3) { X.fillStyle = `rgba(230,236,255,${.42 * (1 - (T - flashT) / .3)})`; X.fillRect(0, 0, W, H); }
+  // autumn: warm golden wash
+  if (t === 'fall') { X.fillStyle = `rgba(255,170,80,${0.08 * (1 - nightK * 0.5)})`; X.fillRect(0, 0, W, H); }
   weather.k = clamp(weather.k - dt * .006, .25, 1);
 }
 function fx(dt) {
@@ -1399,7 +1425,7 @@ function houseBanner() {   // big, pulsing "COMMENT HOUSE" so new viewers see it
   X.restore(); X.textBaseline = 'alphabetic';
   // a small sentence on the left side about the weather words
   X.save(); X.textAlign = 'left'; X.font = `800 22px ${FONT}`; X.lineJoin = 'round'; X.lineWidth = 6; X.strokeStyle = 'rgba(10,12,22,0.95)'; X.fillStyle = '#d8f0ff';
-  ['🌦️ Type rain, snow, storm,', 'wind, night or day to', 'change the weather'].forEach((t, k) => { X.strokeText(t, 28, 760 + k * 30); X.fillText(t, 28, 760 + k * 30); });
+  ['🌦️ Type rain, snow, storm, wind,', 'fall, night or day to', 'change the weather'].forEach((t, k) => { X.strokeText(t, 28, 596 + k * 28); X.fillText(t, 28, 596 + k * 28); });
   X.restore();
   // every 30 seconds, a giant reminder pops up over the city for 4 seconds
   if (T >= nextRemind) { remindT = T; nextRemind = T + rnd(480, 720); }   // big "COMMENT HOUSE" popup every 8–12 minutes
@@ -1431,7 +1457,7 @@ function hud() {
   houseBanner(); eventCard();
   if (!(nuke && T - nuke.t < 3)) {
     toasts.forEach((t, i) => { const a = T - t.t; if (a > 6) return; X.save(); X.globalAlpha = clamp((6 - a) / 0.5) * clamp(a / 0.2); X.font = `800 24px ${FONT}`; X.textAlign = 'left'; const w = Math.min(640, X.measureText(t.text).width + 34);
-      X.fillStyle = 'rgba(14,16,26,0.86)'; rr(X, 24, 576 + i * 50, w, 42, 21); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 41, 605 + i * 50, 606); X.restore(); });
+      X.fillStyle = 'rgba(14,16,26,0.86)'; rr(X, 24, 690 + i * 50, w, 42, 21); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 41, 719 + i * 50, 606); X.restore(); });
     // the menu card (right side)
     const x = 702, y = 576, w = 352, rh = 48, h = MENU.length * rh + 16;
     X.save(); X.fillStyle = 'rgba(22,18,30,0.92)'; rr(X, x, y, w, h, 26); X.fill();
@@ -1463,7 +1489,7 @@ function frame(now) {
   for (let i = 0; i < cars.length; i++) { const c = cars[i]; c.t += c.dir * c.v * dt; if (c.t < -1.5 || c.t > N + 1.5) cars[i] = newCar(true); }
   updateCam(dt);
   eventsTick(dt); fireTick(dt); ruinTick(); prunePeople(); rainTick(); towerTick();
-  sky(); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); X.save(); X.translate(540, 250); X.scale(HUD_S, HUD_S); X.translate(-540, -250); hud(); X.restore();
+  sky(); skyClouds(dt); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); X.save(); X.translate(540, 250); X.scale(HUD_S, HUD_S); X.translate(-540, -250); hud(); X.restore();
   if (T - lastSave > 2) { lastSave = T; save(); }
 }
 requestAnimationFrame(frame);
