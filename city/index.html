@@ -228,7 +228,7 @@ addEventListener('pointerdown', () => { try { AC && AC.resume(); } catch (e) {} 
 /* ---------------- state of the show ---------------- */
 let weather = { type: S.weather, k: 0.55 }, nightK = S.night ? 1 : 0;
 const drops = [], flakes = [], confetti = [], sparks = [], toasts = [], pops = [];
-let fireT = -99, rainbowT = -99, flashT = -99, shakeT = -99, resetAt = 0, nuke = null, nukeCool = 0, pendingNuke = null;
+let fireT = -99, rainbowT = -99, flashT = -99, shakeT = -99, resetAt = 0, nuke = null, nukeCool = 0, pendingMega = [];
 const NUKE_ON = Q.get('nuke') !== '0';
 function toast(text, col = '#ffffff') { toasts.unshift({ text, col, t: T }); if (toasts.length > 3) toasts.length = 3; }
 
@@ -419,7 +419,10 @@ function complete() {   // every plot belongs to a viewer: celebrate (nobody's h
   if (T - fullT < 120) return; fullT = T; fireT = T;
   toast(`🎆 City #${S.town} is full of houses! Fireworks!`, YEL); say('The whole city is full of houses! Fireworks for everyone!');
 }
-function wipeCity() { if (fires) { fires.length = 0; trucks.length = 0; } S.plots = {}; S.owners = {}; S.likePts = 0; S.likeBuilt = 0; S.town++; SPR.clear(); dirty = true; save(true); }
+const survives = (b) => b && b.type === 'heart' && (b.keep ?? 1) > 0;   // a skyscraper lives through one reset or nuke, then goes
+function wipeCity() { if (fires) { fires.length = 0; trucks.length = 0; } const kept = [];
+  for (const k in S.plots) { const b = S.plots[k]; if (survives(b)) { b.keep = (b.keep ?? 1) - 1; kept.push([k, b]); for (const c of b.big) kept.push([c, S.plots[c]]); } }
+  S.plots = {}; for (const [k, b] of kept) if (b) S.plots[k] = b; S.owners = {}; S.likePts = 0; S.likeBuilt = 0; S.town++; SPR.clear(); dirty = true; save(true); }
 function addPoints(n) {
   if (resetAt || nuke) return;
   S.likePts += n;
@@ -652,7 +655,7 @@ function onGift(u, gift, coins, count = 1) {
   const p = person(u), each = Math.max(1, Math.round(coins / count)), G = giftFor(gift, each), name = gift + (count > 1 ? ' x' + count : ''), sn = sayName(p), thing = giftWords(gift, count);
   p.isNew = false; p.jump = T; G.flash = T;
   if (G.nuke) { p.crown = true; if (!NUKE_ON) { toast(`🎁 @${p.name} sent ${name}!`, '#ffe9a8'); return; }   // a Corgi never builds anything: it nukes now, or right after the current nuke
-    if (!nuke && T > nukeCool && !resetAt) return startNuke(p, name); if (!pendingNuke) { pendingNuke = { p, name }; toast(`☢️ @${p.name}'s nuke is coming next!`, '#ffb08a'); } return; }
+    if (!nuke && T > nukeCool && !resetAt) return startNuke(p, name); pendingMega.push(p); toast(`🏙️ @${p.name} gets a skyscraper in the new city!`, '#9ad8ff'); return; }
   if (G.fire) return giftFire(p, count);
   if (G.dragon) return startEvent('dragon', p.name);
   if (G.trex) return startEvent('trex', p.name);
@@ -665,6 +668,7 @@ function onGift(u, gift, coins, count = 1) {
     toast(r.made ? `🏠 @${p.name} got a house!` : `⬆️ @${p.name}'s house grew to ${S.plots[r.i].floors} floors!`, '#ffe9a8'); chord([784, 988]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: r.made ? 'newhouse' : 'house' }); return;
   }
   const type = G.build || 'heart'; let last = -1, made = 0;
+  if (type === 'heart' && (nuke || resetAt)) { pendingMega.push(p); p.crown = true; toast(`🏙️ @${p.name}'s skyscraper will rise in the new city!`, '#9ad8ff'); return; }
   if (type === 'heart') { const i = buildMega(p); if (i >= 0) { last = i; made = 1; } }
   else if (type === 'mansion') for (let k = 0; k < Math.min(count, 2); k++) { const i = buildMansion(p); if (i >= 0) { last = i; made++; } }
   else for (let k = 0; k < Math.min(count, 3); k++) { const i = build(type, { owner: p.id, label: p.name }); if (i >= 0) { last = i; made++; } }
@@ -698,7 +702,7 @@ function startNuke(p, label) {
 }
 function blast() {
   nuke.blasted = true; shakeT = T; boom(); const [mx, my] = iso(MID, MID);
-  for (const k in S.plots) { const i = +k, s = spriteFor(i, S.plots[k]), [wx, wy] = iso(PLOTS[i].gx, PLOTS[i].gy), a = Math.atan2(wy - my, wx - mx); debris.push({ s, x: wx, y: wy, vx: Math.cos(a) * rnd(700, 1300), vy: rnd(-1500, -900), vr: rnd(-5, 5), r: 0, t: T }); }
+  for (const k in S.plots) { const pb = S.plots[k]; if (survives(pb) || (pb.type === 'part' && survives(S.plots[pb.of]))) continue; const i = +k, s = spriteFor(i, S.plots[k]), [wx, wy] = iso(PLOTS[i].gx, PLOTS[i].gy), a = Math.atan2(wy - my, wx - mx); debris.push({ s, x: wx, y: wy, vx: Math.cos(a) * rnd(700, 1300), vy: rnd(-1500, -900), vr: rnd(-5, 5), r: 0, t: T }); }
   S.regen = null; wipeCity(); people.clear();   // the nuke resets everything: all houses, buildings, people and progress
 }
 function regenCity() {   // after the nuke, every viewer's house (and gift building) grows back
@@ -1319,7 +1323,7 @@ function buildMega(p) {
     if (b.type === 'house') { const free = ORDER.filter(i => !S.plots[i] && !cells.includes(i)); const spare = free.length ? null : Object.keys(S.plots).map(Number).find(i => !S.plots[i].owner && !cells.includes(i));
       const to = free.length ? free[0] : spare; if (to != null) { if (spare != null) { delete S.plots[spare]; SPR.delete(spare); } S.plots[to] = b; b.t = T; pops.push({ i: to, t: T }); if (b.owner) S.owners[b.owner] = to; moved++; }
       else { if (b.owner && S.owners[b.owner] === c) delete S.owners[b.owner]; lost++; } } }
-  S.plots[main] = { type: 'heart', big: cells.slice(0, 3), c: [q.gx + 1, q.gy + 1], owner: p.id, label: p.name, t: T, col: 0, floors: 1 };
+  S.plots[main] = { type: 'heart', big: cells.slice(0, 3), c: [q.gx + 1, q.gy + 1], owner: p.id, label: p.name, t: T, col: 0, floors: 1, keep: 1 };
   for (const c of cells.slice(0, 3)) S.plots[c] = { type: 'part', of: main, owner: p.id, t: T };
   dirty = true;
   return main;
@@ -1711,7 +1715,7 @@ function frame(now) {
   const dt = Math.min(0.06, el / 1000); T += dt; fpsCount++; if (T - fpsT > 1) { fpsShown = fpsCount; fpsCount = 0; fpsT = T; }
   nightK += ((S.night ? 1 : 0) - nightK) * Math.min(1, dt * 1.5);
   if (resetAt && T > resetAt) { resetAt = 0; wipeCity(); toast(`🏗️ Welcome to City #${S.town}! Comment HOUSE to move in`, YEL); chord([523, 659, 784, 1047]); say('Welcome to a brand new city! Comment house to move in.'); }
-  if (pendingNuke && !nuke && T > nukeCool && !resetAt) { const q = pendingNuke; pendingNuke = null; startNuke(q.p, q.name); }
+  if (pendingMega.length && !nuke && !resetAt) { const q = pendingMega.shift(), i = buildMega(q); if (i >= 0) { focusOn(i, `🏙️ ${q.name}'s skyscraper`, 5); toast(`🏙️ @${q.name}'s skyscraper is up in the new city!`, '#9ad8ff'); chord([523, 659, 784, 1047], 0.3); } }
   for (const p of people.values()) personTick(p, dt);
   for (const p of npcs) personTick(p, dt);
   trafficTick(dt);
