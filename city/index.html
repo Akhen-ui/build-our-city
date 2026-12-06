@@ -80,6 +80,7 @@ const HOUSE_COLS = ['#d98a76', '#7a9ad8', '#d8b46a', '#86bf86', '#a98ad8', '#d88
    Gifts not on this list count as the closest cheaper gift by coin price. 299+ coins = the nuke. */
 const GIFT_MENU = [
   { key: 'rose',         name: 'Rose',         coins: 1,   build: 'house', label: '+1 Floor' },
+  { key: 'ice cream cone', name: 'Ice Cream Cone', coins: 1, fire: true,   label: 'Start a Fire' },
   { key: 'finger heart', name: 'Finger Heart', coins: 5,   build: 'watch', label: 'Watchtower' },
   { key: 'rosa',         name: 'Rosa',         coins: 10,  build: 'tower', label: 'Clock Tower' },
   { key: 'doughnut',     name: 'Doughnut',     coins: 30,  build: 'donut', label: 'Donut Tower' },
@@ -90,7 +91,7 @@ const SHOW_GIFTS = Q.get('giftmenu') !== '0';   // ?giftmenu=0 hides the gift ro
 const MENU_ALL = [{ key: 'follow', label: 'Gold House', sub: 'Follow' }, ...GIFT_MENU.map(g => Object.assign(g, { sub: g.name }))], MENU = SHOW_GIFTS ? MENU_ALL : MENU_ALL.slice(0, 1);
 function giftFor(name, each) {
   const n = String(name || '').toLowerCase().trim().replace(/\bdonut\b/, 'doughnut').replace(/s$/, '');
-  return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => each >= g.coins) || GIFT_MENU[0];
+  return GIFT_MENU.find(g => g.key === n) || [...GIFT_MENU].reverse().find(g => !g.fire && each >= g.coins) || GIFT_MENU[0];
 }
 
 /* ---------------- sounds ---------------- */
@@ -490,11 +491,12 @@ function onComment(u, text) {
   }
   addPoints(3); beep(990, 0.05, 'sine', 0.03);
 }
-function onLike(u, n) { S.totalLikes += n; likeQuake = Math.min(1000, likeQuake + n); addPoints(cev && cev.type === 'festival' ? n * 2 : n); weather.k = clamp(weather.k + 0.003 * n); const p = people.get(u.id); if (p) p.jump = T; for (let i = 0; i < Math.min(n, 5); i++) sparks.push({ x: rnd(420, 660), y: rnd(1500, 1600), vx: rnd(-40, 40), vy: rnd(-200, -90), t: T, c: PINK, heart: true }); }
+function onLike(u, n) { S.totalLikes += n; S.goalLikes = (S.goalLikes || 0) + n; if (S.goalLikes >= LIKE_GOAL && !nuke) { S.goalLikes -= LIKE_GOAL; floorParty(); } likeQuake = Math.min(1000, likeQuake + n); addPoints(cev && cev.type === 'festival' ? n * 2 : n); weather.k = clamp(weather.k + 0.003 * n); const p = people.get(u.id); if (p) p.jump = T; for (let i = 0; i < Math.min(n, 5); i++) sparks.push({ x: rnd(420, 660), y: rnd(1500, 1600), vx: rnd(-40, 40), vy: rnd(-200, -90), t: T, c: PINK, heart: true }); }
 function onGift(u, gift, coins, count = 1) {
   const p = person(u), each = Math.max(1, Math.round(coins / count)), G = giftFor(gift, each), name = gift + (count > 1 ? ' x' + count : ''), sn = sayName(p), thing = giftWords(gift, count);
   p.isNew = false; p.jump = T; G.flash = T;
   if (G.nuke && NUKE_ON && !nuke && T > nukeCool && !resetAt) { p.crown = true; return startNuke(p, name); }
+  if (G.fire) return giftFire(p, count);
   for (let i = 0; i < 20; i++) sparks.push({ x: rnd(300, 780), y: rnd(1000, 1200), vx: rnd(-200, 200), vy: rnd(-320, -80), t: T, c: [YEL, PINK, TEAL][i % 3] });
   if (G.build === 'house') {
     const r = growHouse(p, Math.min(count, MAXF)); if (!r) { toast(`🎁 @${p.name} sent ${name}!`, '#ffe9a8'); return; }
@@ -681,6 +683,7 @@ function eventsTick(dt) {
   if (nuke) return;
   if (!cev && T >= nextGood) { const g = pick(GOOD.filter(x => x !== lastGood)); lastGood = g; startEvent(g); nextGood = T + GOOD_EVERY; }
   if (!cev && likeQuake >= 500 && T > evGap) { likeQuake = Math.min(likeQuake - 500, 499); startEvent(nextShake); nextShake = nextShake === 'quake' ? 'tornado' : 'quake'; }
+  if (!cev && pendingFires.length && T > evGap - 30) { lightFire(pendingFires.shift()); }
   if (!cev) return; const e = cev, a = T - e.t;
   if (e.type === 'festival') { if (T - fireT > 4.5) fireT = T; if (Math.random() < dt * 3 && lanterns.length < 40) lanterns.push({ x: rnd(60, W - 60), y: H + 30, vy: rnd(45, 85), p: rnd(0, 6), s: rnd(0.8, 1.25) }); }
   if (e.type === 'balloons' && balloonQ.length && balloons.length < 6 && T - lastBalloon > 2.4 && e.end - T > 6) { lastBalloon = T; const dir = Math.random() < .5 ? 1 : -1; balloons.push({ name: balloonQ.shift(), x: dir > 0 ? -90 : W + 90, y: rnd(1490, 1600), vx: dir * rnd(60, 85), col: pick([PINK, YEL, TEAL, BLUE, '#ff9a4a', '#b48aff']), p: rnd(0, 6) }); }
@@ -817,6 +820,39 @@ function eventCard() {
   X.textAlign = 'left'; X.font = `700 22px ${FONT}`; X.fillStyle = '#e8eef8'; X.fillText(e.type === 'fire' ? `${e.sub}   💧 ${e.water}/${e.need}` : e.sub, x + 22, y + 74, w - 44);
   X.fillStyle = 'rgba(255,255,255,0.15)'; X.fillRect(x + 22, y + h - 9, w - 44, 4); X.fillStyle = e.col; X.fillRect(x + 22, y + h - 9, (w - 44) * clamp((e.end - T) / (e.end - e.t)), 4);
   X.restore();
+}
+
+/* ---------------- Ice Cream Cone = start a fire (griefing, but nobody loses a house) ---------------- */
+let pendingFires = [];
+function giftFire(p, count) {
+  if (nuke) return;
+  if (cev && cev.type === 'fire') { cev.need += 2 * count; cev.end = Math.max(cev.end, T + 8); toast(`🍦🔥 @${p.name} made the fire bigger!`, '#ff8a5a'); nz(0.6, 0.05, 700, 'lowpass', 200); return; }
+  if (cev && cev.type !== 'fire' && !GOOD.includes(cev.type)) { if (pendingFires.length < 3) pendingFires.push(p.name); toast(`🍦 @${p.name}'s fire is coming next…`, '#ffb38a'); return; }
+  if (cev) abortEvent();
+  lightFire(p.name);
+}
+function lightFire(by) {
+  const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !['park', 'fountain'].includes(S.plots[i].type));
+  if (!ks.length) { toast(`🍦 @${by}'s fire had nothing to burn!`); return; }
+  const others = ks.filter(i => S.plots[i].owner && S.plots[i].nick !== by), i = pick(others.length ? others : ks);
+  toast(`🍦🔥 @${by} started a fire!`, '#ff8a5a'); startFire(i, 'ice cream');
+}
+
+/* ---------------- shared likes goal: every LIKE_GOAL likes, every house gets a free floor ---------------- */
+const LIKE_GOAL = Math.max(100, Number(Q.get('likegoal') || 5000));
+function floorParty() {
+  let n = 0; for (const k in S.plots) { const b = S.plots[k]; if (b.type === 'house') { b.floors = Math.min(MAXF, b.floors + 1); b.char = false; b.t = T + Math.min(3, n * 0.03); n++; } }
+  SPR.clear(); dirty = true; fireT = T; rainbowT = T; chord([523, 659, 784, 1047], 0.3);
+  toast(`🎯 ${LIKE_GOAL.toLocaleString()} likes! Every house got a free floor!`, YEL);
+  say(`${LIKE_GOAL.toLocaleString()} likes! Thank you everyone! Every house in the city gets a free floor!`);
+}
+function goalPill() {
+  if (nuke) return; const x = 24, y = 958, w = 656, h = 56, k = clamp((S.goalLikes || 0) / LIKE_GOAL);
+  X.save(); X.fillStyle = 'rgba(14,16,26,0.88)'; rr(X, x, y, w, h, 28); X.fill();
+  X.fillStyle = 'rgba(255,255,255,0.12)'; rr(X, x + 14, y + h - 14, w - 28, 6, 3); X.fill();
+  const gr = X.createLinearGradient(x, 0, x + w, 0); gr.addColorStop(0, PINK); gr.addColorStop(1, YEL); X.fillStyle = gr; rr(X, x + 14, y + h - 14, Math.max(6, (w - 28) * k), 6, 3); X.fill();
+  X.textAlign = 'left'; X.font = `800 22px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText(`🎯 ${LIKE_GOAL.toLocaleString()} likes = every house +1 floor`, x + 18, y + 30, w - 190);
+  X.textAlign = 'right'; X.fillStyle = YEL; X.fillText(`${Math.floor(S.goalLikes || 0).toLocaleString()}/${LIKE_GOAL.toLocaleString()}`, x + w - 18, y + 30); X.restore();
 }
 
 /* ---------------- TikFinity connection ---------------- */
@@ -974,6 +1010,8 @@ function fx(dt) {
 function giftIcon(k, x, y) {
   X.save(); X.translate(x, y); X.strokeStyle = INK; X.lineWidth = 3; X.lineJoin = 'round'; const SKIN = '#ffcfa8';
   if (k === 'chat') { X.fillStyle = '#ffffff'; rr(X, -18, -15, 36, 26, 9); X.fill(); X.stroke(); X.beginPath(); X.moveTo(-8, 11); X.lineTo(-12, 20); X.lineTo(0, 11); X.fill(); X.stroke(); X.fillStyle = INK; X.font = `900 13px ${FONT}`; X.textAlign = 'center'; X.fillText('🏠', 0, 3); }
+  else if (k === 'ice cream cone') { X.fillStyle = '#e8b070'; X.beginPath(); X.moveTo(-11, -2); X.lineTo(11, -2); X.lineTo(0, 22); X.closePath(); X.fill(); X.stroke(); X.strokeStyle = 'rgba(140,80,30,0.6)'; X.lineWidth = 1.5; X.beginPath(); X.moveTo(-6, 4); X.lineTo(4, 14); X.moveTo(6, 4); X.lineTo(-4, 14); X.stroke();
+    X.strokeStyle = INK; X.lineWidth = 3; X.fillStyle = '#ffb3d1'; X.beginPath(); X.arc(0, -8, 12, 0, 7); X.fill(); X.stroke(); X.fillStyle = '#fff4f8'; X.beginPath(); X.arc(-4, -12, 4, 0, 7); X.fill(); }
   else if (k === 'follow') { X.fillStyle = PINK; X.beginPath(); X.arc(0, 0, 17, 0, 7); X.fill(); X.stroke(); X.fillStyle = '#fff'; X.fillRect(-9, -2.5, 18, 5); X.fillRect(-2.5, -9, 5, 18); }
   else if (k === 'rose') { X.strokeStyle = '#2bb673'; X.lineWidth = 4; X.beginPath(); X.moveTo(0, 2); X.lineTo(2, 22); X.stroke(); X.fillStyle = '#2bb673'; X.beginPath(); X.ellipse(8, 13, 7, 3.5, -0.5, 0, 7); X.fill();
     X.strokeStyle = INK; X.lineWidth = 3; X.fillStyle = '#ff4d5e'; X.beginPath(); X.arc(0, -6, 12, 0, 7); X.fill(); X.stroke(); X.strokeStyle = '#a8102a'; X.lineWidth = 2.5; X.beginPath(); X.arc(0, -6, 6.5, 0.5, 5.5); X.stroke(); }
@@ -1029,7 +1067,7 @@ function hud() {
   X.fillStyle = 'rgba(20,24,38,0.85)'; rr(X, 120, 360, 840, 48, 24); X.fill(); const gr = X.createLinearGradient(120, 0, 960, 0); gr.addColorStop(0, TEAL); gr.addColorStop(1, YEL); X.fillStyle = gr; rr(X, 126, 366, Math.max(36, 828 * k), 36, 18); X.fill();
   X.font = `800 25px ${FONT}`; X.lineWidth = 6; X.strokeStyle = INK; X.fillStyle = '#ffffff'; const lb = resetAt ? 'City full! New city coming… 🎉' : `Likes build next: ${BUILD[nextT][0]} ${BUILD[nextT][1]}  ${Math.floor(k * 100)}%`; X.strokeText(lb, 540, 393); X.fillText(lb, 540, 393);
   X.restore();
-  houseBanner(); eventCard();
+  houseBanner(); eventCard(); goalPill();
   if (!(nuke && T - nuke.t < 3)) {
     toasts.forEach((t, i) => { const a = T - t.t; if (a > 6) return; X.save(); X.globalAlpha = clamp((6 - a) / 0.5) * clamp(a / 0.2); X.font = `800 24px ${FONT}`; X.textAlign = 'left'; const w = Math.min(640, X.measureText(t.text).width + 34);
       X.fillStyle = 'rgba(14,16,26,0.86)'; rr(X, 24, 576 + i * 50, w, 42, 21); X.fill(); X.fillStyle = t.col; X.fillText(t.text, 41, 605 + i * 50, 606); X.restore(); });
