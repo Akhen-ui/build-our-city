@@ -1052,7 +1052,8 @@ function drawFires() {
     if (t.phase === 'drive') { const k = ease(clamp(a / 2.5)); x = t.from[0] + (t.to[0] - t.from[0]) * k; y = t.from[1] + (t.to[1] - t.from[1]) * k; }
     else if (t.phase === 'spray') { x = t.to[0]; y = t.to[1]; }
     else { const k = ease(clamp(a / 2.2)); x = t.to[0] + (t.from[0] - t.to[0]) * k; y = t.to[1] + (t.from[1] - t.to[1]) * k; }
-    drawTruck(x, y, t.to[0] - t.from[0], t.to[1] - t.from[1]);
+    const al = t.phase === 'drive' ? clamp(a / 0.6) : t.phase === 'leave' ? clamp((2.2 - a) / 0.7) : 1, back = t.phase === 'leave' ? -1 : 1;
+    X.save(); X.globalAlpha = al; drawTruck(x, y, (t.to[0] - t.from[0]) * back, (t.to[1] - t.from[1]) * back); X.restore();
     if (t.phase === 'spray') for (const s2 of [-1, 1]) { const fx = x + s2 * 34, fy = y + 10; X.save(); X.translate(fx, fy); X.strokeStyle = INK; X.lineWidth = 2;
       X.fillStyle = '#2e3448'; X.fillRect(-4, -9, 3, 9); X.fillRect(1, -9, 3, 9); X.fillStyle = '#d8a020'; rr(X, -6, -21, 12, 13, 3); X.fill(); X.stroke();
       X.fillStyle = '#f2cda8'; X.beginPath(); X.arc(0, -26, 5, 0, 7); X.fill(); X.stroke(); X.fillStyle = '#d82a2a'; X.beginPath(); X.ellipse(0, -29, 7, 3.5, 0, Math.PI, 0); X.fill(); X.stroke(); X.restore(); }
@@ -1332,7 +1333,7 @@ function world(dt) {
   const vx0 = cam.x - CX / z - 200, vx1 = cam.x + (W - CX) / z + 200, vy0 = cam.y - CY / z - 100, vy1 = cam.y + (H - CY) / z + 450;
   const items = [];
   for (const k in S.plots) { const i = +k, pl = PLOTS[i], [wx, wy] = iso(pl.gx, pl.gy); if (S.plots[k].hidden || S.plots[k].type === 'part' || wx < vx0 - 200 || wx > vx1 + 200 || wy < vy0 || wy > vy1 + 300) continue; items.push({ d: pl.gx + pl.gy + 1.6, f: () => drawBuilding(i, wx, wy) }); }
-  for (const c of cars) { const [gx, gy] = carPos(c); items.push({ d: gx + gy, f: () => drawCar(c) }); }
+  for (const c of cars) { const [gx, gy] = carPos(c), al = clamp(Math.min(c.t, N - c.t) / 0.9 + 1); if (al <= 0.01) continue; items.push({ d: gx + gy, f: () => { X.save(); X.globalAlpha = al; drawCar(c); X.restore(); } }); }
   for (const p of people.values()) items.push({ d: p.gx + p.gy, f: () => drawPerson(p) });
   items.sort((a, b) => a.d - b.d); for (const it of items) it.f();
   for (let i = pops.length - 1; i >= 0; i--) { const p = pops[i], a = T - p.t; if (a > 0.8) { pops.splice(i, 1); continue; } const [x, y] = plotCenter(p.i); X.save(); X.globalAlpha = 1 - a / 0.8; X.strokeStyle = '#ffffff'; X.lineWidth = 6; X.beginPath(); X.ellipse(x, y, 40 + a * 160, 20 + a * 80, 0, 0, 7); X.stroke(); X.restore(); }
