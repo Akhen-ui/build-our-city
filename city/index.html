@@ -92,7 +92,7 @@ const GIFT_MENU = [
 ];
 const SHOW_GIFTS = Q.get('giftmenu') === '1';   // gift list now lives in TikTok's own gift popup; ?giftmenu=1 shows it in the game again
 const MENU_ALL = [{ key: 'follow', label: 'Gold House', sub: 'Follow' }, ...GIFT_MENU.map(g => Object.assign(g, { sub: g.name }))], MENU = SHOW_GIFTS ? MENU_ALL : MENU_ALL.slice(0, 1);
-const GIFT_ALIASES = { donut: 'doughnut', 'ice cream': 'ice cream cone', 'chicken': 'fried chicken', 'chicken leg': 'fried chicken', 'flaming heart': 'flame heart', 'rising star': 'breakthrough star', 'hand heart': 'hand heart', 'finger heart': 'finger heart' };
+const GIFT_ALIASES = { donut: 'doughnut', 'ice cream': 'ice cream cone', 'chicken': 'fried chicken', 'chicken leg': 'fried chicken', 'flaming heart': 'flame heart', fire: 'flame heart', flame: 'flame heart', 'rising star': 'breakthrough star', 'hand heart': 'hand heart', 'finger heart': 'finger heart' };
 let lastGift = '', lastRaw = '';
 function giftFor(name, each, gid) {   // match TikTok's gift name (any case, plural, small spelling differences), else fall back by coin value
   let n = String(name || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); const n1 = n.replace(/s$/, '');
