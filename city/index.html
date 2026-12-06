@@ -509,6 +509,8 @@ function onGift(u, gift, coins, count = 1) {
   const [ic, one, many] = BUILD[type];
   toast(made ? `${ic} @${p.name} built ${made > 1 ? made + ' ' + many : 'a ' + one}!` : `🎁 @${p.name} sent ${name}!`, '#ffe9a8');
   if (last >= 0) focusOn(last, `${ic} ${p.name}'s ${one}`, type === 'heart' ? 5 : 4);
+  if (type === 'tower' && made) { [0, 900, 1800].forEach(d => setTimeout(() => bell(196), d)); chimes.push({ i: last, t: T }); const r = growHouse(p, 1); if (r) toast(`🕰️ Bonus: @${p.name}'s house +1 floor!`, '#ffe9a8'); }
+  if (type === 'heart' && made) { const r = growHouse(p, 2); if (r) { S.plots[r.i].gold = true; SPR.delete(r.i); toast(`💙 Bonus: @${p.name}'s house +2 floors and a golden roof!`, '#9ad8ff'); } }
   if (type === 'heart') { p.crown = true; fireT = T; rainbowT = T; shakeT = T; chord([523, 659, 784, 1047], 0.3); say(`Wow! Thank you so much, ${sn}, for ${thing}! A giant heart skyscraper, and fireworks for everyone!`); }
   else if (type === 'watch') { chord([784, 988]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type }); }
   else { chord([659, 880, 1175]); say(`Thank you, ${sn}, for ${thing}! ${type === 'tower' ? 'A brand new clock tower!' : 'Look at that donut tower!'}`); }
@@ -935,6 +937,29 @@ function hidesHouse(i, b) {
   return hideCache.set.has(i);
 }
 
+/* ---------------- clock tower bells + skyscraper searchlights ---------------- */
+const chimes = []; let nextChime = 180;
+function bell(f) {   // a church-style bell: a few out-of-tune partials with a long fade
+  if (!SOUND) return; try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); const t = AC.currentTime, out = AC.createGain(); out.gain.value = 0.9; out.connect(AC.destination);
+    [[1, 0.06, 3.2], [2.0, 0.03, 2.4], [2.76, 0.025, 1.8], [5.4, 0.012, 1.1], [0.5, 0.03, 3.6]].forEach(([m, g, d]) => { const o = AC.createOscillator(), v = AC.createGain(); o.frequency.value = f * m; v.gain.setValueAtTime(0.0001, t); v.gain.linearRampToValueAtTime(g, t + 0.01); v.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(v); v.connect(out); o.start(t); o.stop(t + d + 0.1); });
+  } catch (e) {}
+}
+function towerTick() {   // every 3 minutes one clock tower rings and thanks its owner
+  if (T < nextChime || nuke) return; nextChime = T + 180;
+  const ts = Object.keys(S.plots).filter(k => S.plots[k].type === 'tower' && S.plots[k].owner).map(Number); if (!ts.length) return;
+  const i = pick(ts); chimes.push({ i, t: T }); bell(196); setTimeout(() => bell(196), 1100); toast(`🕰️ DONG! @${S.plots[i].label}'s clock tower rings`, '#ffe2a8');
+}
+function drawTowerFx() {
+  for (let n = chimes.length - 1; n >= 0; n--) { const c = chimes[n], a = T - c.t, b = S.plots[c.i]; if (a > 3 || !b) { chimes.splice(n, 1); continue; }
+    const [x, y] = plotCenter(c.i), top = y - bh(b) * 0.78; X.save(); for (let r = 0; r < 3; r++) { const k = (a - r * 0.5) / 1.6; if (k < 0 || k > 1) continue; X.strokeStyle = `rgba(255,226,150,${1 - k})`; X.lineWidth = 5; X.beginPath(); X.ellipse(x, top, 30 + k * 120, 14 + k * 55, 0, 0, 7); X.stroke(); } X.restore(); }
+  const hs = Object.keys(S.plots).filter(k => S.plots[k].type === 'heart' && S.plots[k].owner && !S.plots[k].hidden).slice(0, 3);
+  if (!hs.length) return; X.save(); X.globalCompositeOperation = 'lighter'; const al = S.night ? 0.22 : 0.08;
+  for (const k of hs) { const b = S.plots[k], [x, y] = plotCenter(+k), top = y - bh(b) + 10;
+    for (let s2 = 0; s2 < 2; s2++) { const ang = -Math.PI / 2 + Math.sin(T * 0.6 + s2 * 2.4 + (+k)) * 0.55, L = 900, sp = 0.07, g = X.createLinearGradient(x, top, x + Math.cos(ang) * L, top + Math.sin(ang) * L);
+      g.addColorStop(0, `rgba(170,215,255,${al * 2})`); g.addColorStop(1, 'rgba(170,215,255,0)'); X.fillStyle = g; X.beginPath(); X.moveTo(x, top); X.lineTo(x + Math.cos(ang - sp) * L, top + Math.sin(ang - sp) * L); X.lineTo(x + Math.cos(ang + sp) * L, top + Math.sin(ang + sp) * L); X.closePath(); X.fill(); } }
+  X.restore();
+}
+
 /* ---------------- TikFinity connection ---------------- */
 let wsState = 'connecting', sock = null;
 function userOf(d) { const u = d.user || d; const id = String(u.uniqueId || d.uniqueId || u.userId || d.userId || u.nickname || 'viewer'); return { id, nick: u.nickname || d.nickname || id }; }
@@ -1045,7 +1070,7 @@ function world(dt) {
   for (const p of people.values()) items.push({ d: p.gx + p.gy, f: () => drawPerson(p) });
   items.sort((a, b) => a.d - b.d); for (const it of items) it.f();
   for (let i = pops.length - 1; i >= 0; i--) { const p = pops[i], a = T - p.t; if (a > 0.8) { pops.splice(i, 1); continue; } const [x, y] = plotCenter(p.i); X.save(); X.globalAlpha = 1 - a / 0.8; X.strokeStyle = '#ffffff'; X.lineWidth = 6; X.beginPath(); X.ellipse(x, y, 40 + a * 160, 20 + a * 80, 0, 0, 7); X.stroke(); X.restore(); }
-  drawEventWorld(dt); drawMeteors(); drawNukeWorld(dt);
+  drawTowerFx(); drawEventWorld(dt); drawMeteors(); drawNukeWorld(dt);
   X.restore();
 }
 function drawBuilding(i, wx, wy) {
@@ -1063,9 +1088,10 @@ function drawBuilding(i, wx, wy) {
 }
 function labels() {   // name signs, name tags and speech bubbles (drawn at normal size on top of the city)
   const z = cam.z, sc = [];
-  for (const k in S.plots) { const b = S.plots[k]; if ((!b.nick && !b.label) || b.hidden || T < b.t || (cev && (cev.type === 'fire' || cev.type === 'dragon') && cev.plot == k)) continue; const i = +k, [wx, wy] = plotCenter(i), [sx, sy] = toScreen(wx, wy - bh(b) - 14); if (sx < -60 || sx > W + 60 || sy < 560 || sy > H) continue; sc.push({ b, i, sx, sy, d: Math.hypot(sx - CX, sy - CY) }); }
+  for (const k in S.plots) { const b = S.plots[k]; if ((!b.nick && !b.label) || b.hidden || T < b.t || (cev && (cev.type === 'fire' || cev.type === 'dragon') && cev.plot == k)) continue; const i = +k, [wx, wy] = plotCenter(i), [sx, sy] = toScreen(wx, wy - bh(b) - 14); if (sx < -60 || sx > W + 60 || sy < 560 || sy > H) continue; sc.push({ b, i, sx, sy, d: Math.hypot(sx - CX, sy - CY) - (b.owner && b.type === 'heart' ? 6000 : b.owner && b.type === 'tower' ? 5000 : 0) }); }
   sc.sort((a, b) => a.d - b.d); const fz = Math.round(13 + 8 * clamp((z - 0.4) / 0.6));
-  for (const L of sc.slice(0, z > 0.85 ? 14 : 10)) { if (focus && focus.i === L.i) continue; const gold = L.b.star; pill((gold ? '⭐ ' : '') + (L.b.nick || L.b.label), L.sx, L.sy, `800 ${fz}px ${FONT}`, gold ? 'rgba(255,200,58,0.95)' : 'rgba(14,16,26,0.82)', gold ? INK : '#ffffff', 8, fz + 10); }
+  const placed = [], free = (x, y, w, h) => { if (placed.some(r => Math.abs(r[0] - x) < (r[2] + w) / 2 + 4 && Math.abs(r[1] - y) < (r[3] + h) / 2 + 2)) return false; placed.push([x, y, w, h]); return true; };
+  for (const L of sc.slice(0, z > 0.85 ? 14 : 10)) { if (focus && focus.i === L.i) continue; { X.font = `900 ${fz + 8}px ${FONT}`; const big = L.b.owner && L.b.type === 'heart', w = X.measureText((L.b.nick || L.b.label || '') + '      ').width + 28, h = big ? fz + 22 : fz + 14; if (!free(L.sx, big ? L.sy - 6 : L.sy, w, h)) continue; } const gold = L.b.star; if (L.b.owner && L.b.type === 'heart') { pill('💙 ' + L.b.label + ' 💙', L.sx, L.sy - 6, `900 ${fz + 8}px ${FONT}`, 'rgba(30,110,220,0.95)', '#ffffff', 14, fz + 22); continue; } if (L.b.owner && L.b.type === 'tower') { pill('🕰️ ' + L.b.label, L.sx, L.sy, `900 ${fz + 3}px ${FONT}`, 'rgba(120,70,30,0.95)', '#ffe2a8', 11, fz + 14); continue; } pill((gold ? '⭐ ' : '') + (L.b.nick || L.b.label), L.sx, L.sy, `800 ${fz}px ${FONT}`, gold ? 'rgba(255,200,58,0.95)' : 'rgba(14,16,26,0.82)', gold ? INK : '#ffffff', 8, fz + 10); }
   // people name tags: when zoomed in, or for anyone who just did something
   const tags = [...people.values()].filter(p => T - p.bubbleT < 6 || T - p.jump < 3 || p.crown).sort((a, b) => Math.max(b.bubbleT, b.jump) - Math.max(a.bubbleT, a.jump)).slice(0, 10);
   for (const p of tags) { const [x, y] = iso(p.gx, p.gy), [sx, sy] = toScreen(x, y); if (sx < 0 || sx > W || sy < 560 || sy > H) continue;
@@ -1199,7 +1225,7 @@ function frame(now) {
   for (const p of people.values()) walk(p, dt);
   for (let i = 0; i < cars.length; i++) { const c = cars[i]; c.t += c.dir * c.v * dt; if (c.t < -1.5 || c.t > N + 1.5) cars[i] = newCar(true); }
   updateCam(dt);
-  eventsTick(dt); prunePeople(); rainTick();
+  eventsTick(dt); prunePeople(); rainTick(); towerTick();
   sky(); aurora(); world(dt); skyShow(dt); labels(); fx(dt); weatherFx(dt); drawNukeScreen(dt); X.save(); X.translate(540, 250); X.scale(HUD_S, HUD_S); X.translate(-540, -250); hud(); X.restore();
   if (T - lastSave > 2) { lastSave = T; save(); }
 }
