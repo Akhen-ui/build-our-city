@@ -850,12 +850,13 @@ function goalPill() {
 }
 
 /* ---------------- Doughnut = meteor: smashes a random part of town (never gift towers) ---------------- */
-const meteors = [];
+const meteors = [], shower = [];
 function meteorStrike(p, count) {
   if (nuke) return; const ks = Object.keys(S.plots).map(Number);
   for (let m = 0; m < Math.min(count, 3); m++) {
     const i = ks.length ? pick(ks) : pick(ORDER), [x, y] = plotCenter(i);
-    meteors.push({ i, x, y, t: T + m * 1.4, by: p ? p.name : null, hit: false });
+    meteors.push({ i, x, y, t: T + 1.6 + m * 1.4, by: p ? p.name : null, hit: false });
+    for (let k = 0; k < 14; k++) shower.push({ x: x + rnd(-600, 600), y: y + rnd(-260, 40), t: T + m * 1.4 + rnd(0, 1.7), len: rnd(0.6, 1.0), s: rnd(0.6, 1.1) });   // a shower of meteors that burn up; only one lands
   }
   if (meteors.length) focusOn(meteors[meteors.length - 1].i, '☄️ METEOR INCOMING!', 4 + Math.min(count, 3) * 1.4);
   toast(`☄️ ${p ? '@' + p.name + ' sent a' : 'A'} meteor!`, '#ffb36a'); say(p ? `${sayName(p)} sent a meteor! Watch out!` : 'A meteor is coming! Watch out!', true);
@@ -873,6 +874,11 @@ function meteorHit(m) {
   react(['WHOA', 'METEOR!!', '😱😱', 'my house!!'], 0.3);
 }
 function drawMeteors() {
+  for (let n = shower.length - 1; n >= 0; n--) { const q = shower[n], a = T - q.t; if (a < 0) continue; if (a > q.len) { shower.splice(n, 1); continue; }
+    const k = a / q.len, x = q.x + 520 * (1 - k) * 0.6, y = q.y - 1100 * (1 - k) * 0.6, al = Math.sin(k * Math.PI);
+    X.save(); X.globalCompositeOperation = 'lighter'; const g = X.createLinearGradient(x, y, x + 200 * q.s, y - 420 * q.s); g.addColorStop(0, `rgba(255,230,160,${0.9 * al})`); g.addColorStop(1, 'rgba(255,120,40,0)');
+    X.strokeStyle = g; X.lineWidth = 12 * q.s; X.lineCap = 'round'; X.beginPath(); X.moveTo(x, y); X.lineTo(x + 200 * q.s, y - 420 * q.s); X.stroke();
+    X.fillStyle = `rgba(255,250,220,${al})`; X.beginPath(); X.arc(x, y, 6 * q.s, 0, 7); X.fill(); X.restore(); }
   for (let n = meteors.length - 1; n >= 0; n--) { const m = meteors[n], a = T - m.t; if (a < 0) continue;
     if (a < 1.2) { const k = a / 1.2, x = m.x + 520 * (1 - k), y = m.y - 1100 * (1 - k);
       X.save(); X.globalCompositeOperation = 'lighter'; const g = X.createLinearGradient(x, y, x + 260, y - 550); g.addColorStop(0, 'rgba(255,200,80,0.9)'); g.addColorStop(1, 'rgba(255,90,20,0)');
