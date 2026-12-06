@@ -93,7 +93,7 @@ const GIFT_MENU = [
 const SHOW_GIFTS = Q.get('giftmenu') === '1';   // gift list now lives in TikTok's own gift popup; ?giftmenu=1 shows it in the game again
 const MENU_ALL = [{ key: 'follow', label: 'Gold House', sub: 'Follow' }, ...GIFT_MENU.map(g => Object.assign(g, { sub: g.name }))], MENU = SHOW_GIFTS ? MENU_ALL : MENU_ALL.slice(0, 1);
 const GIFT_ALIASES = { donut: 'doughnut', 'ice cream': 'ice cream cone', 'chicken': 'fried chicken', 'chicken leg': 'fried chicken', 'flaming heart': 'flame heart', 'rising star': 'breakthrough star', 'hand heart': 'hand heart', 'finger heart': 'finger heart' };
-let lastGift = '';
+let lastGift = '', lastRaw = '';
 function giftFor(name, each) {   // match TikTok's gift name (any case, plural, small spelling differences), else fall back by coin value
   let n = String(name || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); const n1 = n.replace(/s$/, '');
   const pickN = (x) => GIFT_MENU.find(g => g.key === x) || GIFT_MENU.find(g => g.key === GIFT_ALIASES[x]);
@@ -1414,6 +1414,7 @@ function handle(msg) {
   if (ev === 'chat' || ev === 'comment') return onComment(userOf(d), d.comment || d.text || '');
   if (ev === 'like') return onLike(userOf(d), Number(d.likeCount || d.count || 1));
   if (ev === 'gift') {
+    try { lastRaw = JSON.stringify(d, (k, v) => /picture|avatar|image|url|badge/i.test(k) ? undefined : v).slice(0, 360); } catch (e) {}
     const gd = d.giftDetails || {}, gg = d.gift || {}, ext = d.extendedGiftInfo || {};
     const type = Number(d.giftType ?? gd.giftType ?? gg.gift_type ?? ext.type ?? 0), end = d.repeatEnd ?? gg.repeat_end;
     if (type === 1 && (end === false || end === 0)) return;          // streak still running: count it once at the end
@@ -1699,7 +1700,7 @@ function hud() {
     X.restore();
   }
   if (needClick) { X.save(); X.font = `800 26px ${FONT}`; X.textAlign = 'center'; X.fillStyle = 'rgba(14,16,26,0.88)'; rr(X, 300, 1830, 480, 50, 25); X.fill(); X.fillStyle = YEL; X.fillText('🔊 Click here once to turn on the voice', 540, 1864); X.restore(); }
-  if (DEBUG) { X.save(); X.font = `700 22px ${FONT}`; X.fillStyle = wsState === 'connected' ? '#7aff9a' : wsState === 'demo' ? '#ffd84a' : '#ff8a8a'; X.textAlign = 'left'; X.fillText(`● ${wsState}${wsState === 'connected' ? '' : wsState === 'demo' ? ' mode (fake viewers)' : ' — open TikFinity desktop app'}  ·  ${fpsShown} fps`, 24, 1895); if (lastGift) X.fillText('last gift: ' + lastGift, 20, 1870); X.restore(); }
+  if (DEBUG) { X.save(); X.font = `700 22px ${FONT}`; X.fillStyle = wsState === 'connected' ? '#7aff9a' : wsState === 'demo' ? '#ffd84a' : '#ff8a8a'; X.textAlign = 'left'; X.fillText(`● ${wsState}${wsState === 'connected' ? '' : wsState === 'demo' ? ' mode (fake viewers)' : ' — open TikFinity desktop app'}  ·  ${fpsShown} fps`, 24, 1895); if (lastGift) X.fillText('last gift: ' + lastGift, 20, 1870); if (lastRaw) { X.font = `600 15px monospace`; X.fillStyle = '#ffffff'; for (let r = 0; r < 4; r++) X.fillText(lastRaw.slice(r * 90, r * 90 + 90), 20, 1760 + r * 22); } X.restore(); }
 }
 
 /* ---------------- main loop (30 fps by default to go easy on the laptop) ---------------- */
