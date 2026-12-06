@@ -912,6 +912,29 @@ function thunder() {   // a sharp crack, then a long rolling rumble a moment lat
   setTimeout(() => nz(2.5, 0.08, 200, 'lowpass', 50), 900 + far * 900);
 }
 
+/* ---------------- follower Christmas lights + see-through tall buildings ---------------- */
+function xmasLights(b, wx, wy, i) {
+  const f = b.floors, z = 30 + (f - 1) * 24, m = f >= 4 ? .16 : .2, P = (u, v, h) => [wx + (u - v) * TW / 2, wy + (u + v) * TH / 2 - h];
+  const corners = [P(m, 1 - m, z), P(1 - m, 1 - m, z), P(1 - m, m, z)], cols = ['#ff3b3b', '#3bff6e', '#ffd84a', '#4aa8ff', '#ff7ad9'];
+  X.save(); X.strokeStyle = 'rgba(30,40,30,0.8)'; X.lineWidth = 1.5; let n = 0;
+  for (let e = 0; e < 2; e++) { const [a, c] = [corners[e], corners[e + 1]];
+    X.beginPath(); for (let t = 0; t <= 1.0001; t += 0.1) { const x = a[0] + (c[0] - a[0]) * t, y = a[1] + (c[1] - a[1]) * t + Math.sin(t * Math.PI) * 5; t ? X.lineTo(x, y) : X.moveTo(x, y); } X.stroke();
+    for (let t = 0.08; t < 1; t += 0.14, n++) { const x = a[0] + (c[0] - a[0]) * t, y = a[1] + (c[1] - a[1]) * t + Math.sin(t * Math.PI) * 5 + 2, on = (Math.floor(T * 2.5) + n + i) % 3 !== 0, col = cols[(n + i) % cols.length];
+      if (on) { X.globalCompositeOperation = 'lighter'; const g = X.createRadialGradient(x, y, 0, x, y, 8); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)'); X.fillStyle = g; X.fillRect(x - 8, y - 8, 16, 16); X.globalCompositeOperation = 'source-over'; }
+      X.fillStyle = on ? col : 'rgba(60,60,70,0.9)'; X.beginPath(); X.arc(x, y, 2.6, 0, 7); X.fill(); } }
+  X.restore();
+}
+let hideCache = { t: -1, set: new Set() };
+function hidesHouse(i, b) {
+  if (b.type === 'house' || bh(b) < 100) return false;
+  if (hideCache.t !== T) { hideCache = { t: T, set: new Set() };
+    const homes = Object.keys(S.plots).filter(k => S.plots[k].type === 'house' && !S.plots[k].hidden).map(Number);
+    for (const k in S.plots) { const tb = S.plots[k]; if (tb.type === 'house' || bh(tb) < 100) continue; const pi = PLOTS[k], [cx, cy] = plotCenter(+k), H = bh(tb);
+      for (const j of homes) { const pj = PLOTS[j]; if (pj.gx + pj.gy >= pi.gx + pi.gy) continue; const [hx, hy] = plotCenter(j);
+        if (Math.abs(hx - cx) < TW * 0.7 && hy < cy && hy > cy - H + 10) { hideCache.set.add(+k); break; } } } }
+  return hideCache.set.has(i);
+}
+
 /* ---------------- TikFinity connection ---------------- */
 let wsState = 'connecting', sock = null;
 function userOf(d) { const u = d.user || d; const id = String(u.uniqueId || d.uniqueId || u.userId || d.userId || u.nickname || 'viewer'); return { id, nick: u.nickname || d.nickname || id }; }
@@ -1029,8 +1052,12 @@ function drawBuilding(i, wx, wy) {
   const b = S.plots[i], s = spriteFor(i, b), age = T - b.t, k = age < 0.6 ? ease(clamp(age / 0.6)) * (1 + 0.2 * Math.sin(age * 12) * (1 - age / 0.6)) : 1;
   let ox = 0, oy = 0, sk = 0; const qk = quakeK(); if (qk) { ox = Math.sin(T * 31 + i * 1.7) * 2.5 * qk; oy = Math.sin(T * 38 + i) * 3 * qk; }
   if (cev && cev.type === 'tornado' && cev.pos) { const pl = PLOTS[i], d = Math.hypot(pl.gx + .5 - cev.pos[0], pl.gy + .5 - cev.pos[1]); if (d < 2.6) sk = Math.sin(T * 12 + i) * 0.14 * (1 - d / 2.6); }
+  const see = hidesHouse(i, b);   // tall buildings turn see-through when a house is hidden behind them
+  if (see) { X.save(); X.globalAlpha = 0.38; }
   if (k >= 0.999 && !ox && !oy && !sk) X.drawImage(s.c, wx - s.ax, wy - s.ay);
   else if (k > 0.001) { X.save(); X.translate(wx + ox, wy + TH / 2 + oy); if (sk) X.transform(1, 0, sk, 1, 0, 0); X.scale(1, k); X.drawImage(s.c, -s.ax, -s.ay - TH / 2); X.restore(); }
+  if (see) X.restore();
+  if (b.star && b.type === 'house' && k > 0.9) xmasLights(b, wx + ox, wy + oy, i);
   if (b.sparkle && k > 0.9) { const top = wy + TH / 2 - bh(b) - 10; X.save(); X.globalCompositeOperation = 'lighter'; for (let j = 0; j < 3; j++) { const tw = Math.max(0, Math.sin(T * 3 + j * 2.1 + i)), sx = wx + (j - 1) * 26, sy = top - 12 + ((j * 13) % 20), r = 9 * tw; X.fillStyle = `rgba(200,255,235,${0.9 * tw})`; X.beginPath(); X.moveTo(sx, sy - r); X.lineTo(sx + r * .25, sy - r * .25); X.lineTo(sx + r, sy); X.lineTo(sx + r * .25, sy + r * .25); X.lineTo(sx, sy + r); X.lineTo(sx - r * .25, sy + r * .25); X.lineTo(sx - r, sy); X.lineTo(sx - r * .25, sy - r * .25); X.closePath(); X.fill(); } X.restore(); }
   if (b.type === 'heart') { const [x, y] = [wx, wy + TH / 2 - 350]; X.save(); X.globalCompositeOperation = 'lighter'; const r = 70 + Math.sin(T * 5) * 10, rg = X.createRadialGradient(x, y, 5, x, y, r); rg.addColorStop(0, 'rgba(255,92,138,0.5)'); rg.addColorStop(1, 'rgba(255,92,138,0)'); X.fillStyle = rg; X.fillRect(x - r, y - r, r * 2, r * 2); X.restore(); }
 }
