@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snack Royale</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0f1e; overflow: hidden; }
+  canvas { display: block; margin: 0 auto; height: 100vh; width: auto; max-width: 100vw; object-fit: contain; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+/* Snack Royale: a TikTok LIVE game. Any comment drops the viewer's blob (with their profile picture) into the arena.
+   Blobs roam on their own, eat snacks and smaller blobs. Rounds last over an hour; the biggest blob at the end wins.
+   Events come from TikFinity (ws://localhost:21213). Options: ?round=75 (minutes) ?host=name ?debug=1 ?demo=1 ?reset=1 */
+const C = document.getElementById('c'), X = C.getContext('2d'), W = 1080, H = 1920;
+const Q = new URLSearchParams(location.search), DEBUG = Q.get('debug') === '1', DEMO = Q.get('demo') === '1';
+const WS_URL = Q.get('ws') || 'ws://localhost:21213/';
+const ROUND = Math.max(5, Number(Q.get('round') || 75)) * 60;          // seconds per round (default 75 min)
+const HOSTS = String(Q.get('host') || 'nowyouknowanimated,khen_mo').toLowerCase().split(',').map(s => s.trim().replace(/^@/, ''));
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const AX = 24, AY = 400, AW = W - 48, AH = H - AY - 24;                // the arena always fits the screen: no camera
+const FOOD_MAX = 340, MAX_BLOBS = 90, START_M = 10;
+const rnd = (a, b) => a + Math.random() * (b - a), pick = (a) => a[Math.floor(Math.random() * a.length)], clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const hash = (s) => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+const COLS = ['#ff5c8a', '#ffb13b', '#ffe14a', '#5cf08a', '#3fd8ff', '#7a8cff', '#c77dff', '#ff7b54', '#4dffd2', '#ff9ff3'];
+const radius = (m) => clamp(14 + Math.sqrt(m) * 4.2, 20, 120);
+let T = 0;
+
+/* ---------------- state ---------------- */
+const SAVE = 'nyk-snack-royale-v1';
+let S = { roundStart: Date.now(), round: 1, best: null, blobs: [] };
+try { if (Q.get('reset') === '1') localStorage.removeItem(SAVE); const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.roundStart) S = Object.assign(S, s); } catch (e) {}
+const blobs = new Map(); const food = []; const feed = []; const fx = []; let winner = null, hole = null;
+const imgs = new Map();
+function avatar(url) {
+  if (!url) return null; if (imgs.has(url)) return imgs.get(url);
+  const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = url; imgs.set(url, im); return im;
+}
+function spot(r) { return [rnd(AX + r, AX + AW - r), rnd(AY + r, AY + AH - r)]; }
+function makeBlob(u, m = START_M) {
+  const [x, y] = spot(30), h = hash(u.id);
+  return { id: u.id, name: String(u.nick || u.id).slice(0, 16), pic: u.pic || '', col: COLS[h % COLS.length], x, y, vx: 0, vy: 0, m, dr: 0,
+           dir: null, dirUntil: 0, dashUntil: 0, dashCD: 0, fastUntil: 0, magnetUntil: 0, shieldUntil: T + 3, dead: 0, seen: T, eats: 0, wander: rnd(0, 6.28) };
+}
+for (const b of S.blobs || []) blobs.set(b.id, Object.assign(makeBlob(b, b.m), { x: b.x, y: b.y, pic: b.pic, name: b.name }));
+function save() { S.blobs = [...blobs.values()].map(b => ({ id: b.id, name: b.name, pic: b.pic, m: Math.round(b.m), x: Math.round(b.x), y: Math.round(b.y) })); try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) {} }
+setInterval(save, 8000);
+const FOOD_COLS = ['#ff6b8b', '#ffd34d', '#6bff9e', '#5ad8ff', '#b08bff', '#ff9a4d', '#ffffff'];
+function addFood(x, y) { if (food.length >= FOOD_MAX + 260) return; const [fx0, fy0] = x == null ? spot(8) : [clamp(x, AX + 8, AX + AW - 8), clamp(y, AY + 8, AY + AH - 8)]; food.push({ x: fx0, y: fy0, c: pick(FOOD_COLS), p: rnd(0, 6.28) }); }
+for (let i = 0; i < FOOD_MAX; i++) addFood();
+
+/* ---------------- sound ---------------- */
+let AC = null; const ac = () => { try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} return AC; };
+function tone(f, d = 0.12, type = 'sine', v = 0.05, slide = 0) { const a = ac(); if (!a) return; const o = a.createOscillator(), g = a.createGain(), t = a.currentTime; o.type = type; o.frequency.setValueAtTime(f, t); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, f + slide), t + d); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + d + 0.02); }
+const sfx = { join: () => { tone(660, .1); setTimeout(() => tone(990, .12), 70); }, gulp: () => tone(300, .25, 'triangle', .08, -200), power: () => [523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, .14, 'triangle', .05), i * 70)), win: () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, .3, 'triangle', .07), i * 120)) };
+window.addEventListener('pointerdown', ac);
+
+/* ---------------- viewers ---------------- */
+function say(text, col = '#ffffff') { feed.push({ text, col, t: T }); if (feed.length > 3) feed.shift(); }
+function blobOf(u) {
+  let b = blobs.get(u.id);
+  if (!b) {
+    if (blobs.size >= MAX_BLOBS) { let old = null; for (const q of blobs.values()) if (!old || q.seen < old.seen) old = q; if (old) blobs.delete(old.id); }
+    b = makeBlob(u); blobs.set(u.id, b); sfx.join(); fx.push({ k: 'ring', x: b.x, y: b.y, col: b.col, t: T });
+  }
+  if (u.pic && !b.pic) b.pic = u.pic; if (u.nick) b.name = String(u.nick).slice(0, 16);
+  b.seen = T; return b;
+}
+const DIRS = [[/\b(left|l|a)\b|⬅️|👈/i, -1, 0], [/\b(right|r|d)\b|➡️|👉/i, 1, 0], [/\b(up|u|w)\b|⬆️|👆/i, 0, -1], [/\b(down|s)\b|⬇️|👇/i, 0, 1]];
+function onComment(u, text) {
+  if (HOSTS.includes(String(u.id).toLowerCase()) && /^\s*!/.test(text)) return host(text);
+  const b = blobOf(u); if (b.dead) return;
+  let dx = 0, dy = 0; for (const [re, x, y] of DIRS) if (re.test(text)) { dx += x; dy += y; }
+  if (dx || dy) { const l = Math.hypot(dx, dy); b.dir = [dx / l, dy / l]; b.dirUntil = T + 4; }
+  if (/\b(dash|boost|go+|zoom)\b|💨/i.test(text) && T > b.dashCD) { b.dashUntil = T + 1.2; b.dashCD = T + 8; }
+}
+function onLike(u, n) { const b = blobOf(u); for (let i = 0; i < Math.min(20, n); i++) addFood(b.x + rnd(-140, 140), b.y + rnd(-140, 140)); }
+function onFollow(u) { const b = blobOf(u); b.shieldUntil = T + 10; say(`🛡️ @${b.name} has a shield!`, '#7af3ff'); sfx.power(); }
+const GIFTS = [
+  { keys: ['rose'], go: (b, n) => { b.m += 40 * n; say(`🌹 @${b.name} grew bigger!`, '#ffb3c8'); } },
+  { keys: ['fire', 'flame heart', 'flame', 'ice cream'], go: (b) => { b.fastUntil = T + 12; say(`🔥 @${b.name} got super speed!`, '#ffb36b'); } },
+  { keys: ['doughnut', 'donut'], go: (b) => { b.magnetUntil = T + 20; say(`🧲 @${b.name} has a snack magnet!`, '#d6a8ff'); } },
+  { keys: ['corgi'], go: (b) => blackHole(b) },
+];
+function onGift(u, name, coins, count, gid) {
+  const b = blobOf(u), n = String(name || '').toLowerCase(); if (b.dead) { b.dead = 0; b.m = START_M; }
+  const g = GIFTS.find(G => G.keys.some(k => n.includes(k))) || (Number(gid) === 5655 ? GIFTS[0] : null);
+  if (g) g.go(b, count); else { b.m += Math.max(15, coins * 15); say(`🎁 @${b.name} grew bigger!`, '#ffe9a8'); }
+  sfx.power(); fx.push({ k: 'ring', x: b.x, y: b.y, col: '#ffe14a', t: T });
+}
+function blackHole(by) {
+  const alive = [...blobs.values()].filter(q => !q.dead && q !== by); if (!alive.length) return;
+  const big = alive.reduce((a, q) => q.m > a.m ? q : a); hole = { x: big.x, y: big.y, t: T, victim: big.id, by: by.name };
+  say(`🕳️ @${by.name} opened a black hole on @${big.name}!`, '#c9a8ff');
+}
+function host(text) {
+  const c = text.trim().toLowerCase().split(/\s+/)[0];
+  if (c === '!end') endRound(); else if (c === '!reset') newRound(); else if (c === '!food') { for (let i = 0; i < 200; i++) addFood(); }
+}
+
+/* ---------------- round ---------------- */
+const left = () => Math.max(0, ROUND - (Date.now() - S.roundStart) / 1000);
+function ranked() { return [...blobs.values()].filter(b => !b.dead).sort((a, b) => b.m - a.m); }
+function endRound() {
+  const top = ranked().slice(0, 3); if (!top.length) return newRound();
+  winner = { t: T, top: top.map(b => ({ name: b.name, pic: b.pic, col: b.col, m: Math.round(b.m) })), round: S.round };
+  if (!S.best || top[0].m > S.best.m) S.best = { name: top[0].name, m: Math.round(top[0].m) };
+  sfx.win(); save();
+}
+function newRound() {
+  winner = null; S.round++; S.roundStart = Date.now();
+  for (const b of blobs.values()) { Object.assign(b, { m: START_M, dead: 0, shieldUntil: T + 3, fastUntil: 0, magnetUntil: 0 }); [b.x, b.y] = spot(30); }
+  food.length = 0; for (let i = 0; i < FOOD_MAX; i++) addFood(); say(`🍬 Round ${S.round} starts! Comment to join`, '#ffe14a'); save();
+}
+
+/* ---------------- simulation ---------------- */
+function tick(dt) {
+  if (winner) { if (T - winner.t > 14) newRound(); return; }
+  if (left() <= 0) return endRound();
+  for (let i = 0; i < 30 * dt && food.length < FOOD_MAX; i++) addFood();
+  const list = [...blobs.values()];
+  for (const b of list) {
+    if (b.dead) { if (T > b.dead) { b.dead = 0; b.m = START_M; [b.x, b.y] = spot(30); b.shieldUntil = T + 3; } continue; }
+    if (T - b.seen > 1200) { blobs.delete(b.id); continue; }          // gone for 20 minutes: leave the arena
+    const r = radius(b.m);
+    let tx = 0, ty = 0;
+    if (b.dir && T < b.dirUntil) [tx, ty] = b.dir;
+    else {                                                            // roam: flee bigger blobs, chase smaller ones, else the nearest snack
+      let flee = null, chase = null, fd = 1e9, cd = 1e9;
+      for (const o of list) { if (o === b || o.dead) continue; const d = Math.hypot(o.x - b.x, o.y - b.y) - radius(o.m);
+        if (o.m > b.m * 1.2 && d < r + 170 && d < fd) { fd = d; flee = o; } else if (b.m > o.m * 1.25 && d < 260 && d < cd && T > o.shieldUntil) { cd = d; chase = o; } }
+      if (flee) { tx = b.x - flee.x; ty = b.y - flee.y; }
+      else if (chase) { tx = chase.x - b.x; ty = chase.y - b.y; }
+      else { let best = null, bd = 1e9; for (const f of food) { const d = (f.x - b.x) ** 2 + (f.y - b.y) ** 2; if (d < bd) { bd = d; best = f; } }
+        if (best && bd < 380 * 380) { tx = best.x - b.x; ty = best.y - b.y; } else { b.wander += rnd(-0.6, 0.6) * dt; tx = Math.cos(b.wander); ty = Math.sin(b.wander); } }
+      const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+    }
+    let sp = 230 / (1 + r / 55); if (T < b.fastUntil) sp *= 1.6; if (T < b.dashUntil) sp *= 2.2;
+    b.vx += (tx * sp - b.vx) * clamp(dt * 3); b.vy += (ty * sp - b.vy) * clamp(dt * 3);
+    b.x = clamp(b.x + b.vx * dt, AX + r, AX + AW - r); b.y = clamp(b.y + b.vy * dt, AY + r, AY + AH - r);
+    if (b.x <= AX + r + 1 || b.x >= AX + AW - r - 1) b.wander = Math.PI - b.wander; if (b.y <= AY + r + 1 || b.y >= AY + AH - r - 1) b.wander = -b.wander;
+    if (b.m > 60) b.m -= b.m * 0.0022 * dt;                            // big blobs slowly shrink, so small ones can catch up
+    const mag = T < b.magnetUntil ? 260 : 0;
+    for (let i = food.length - 1; i >= 0; i--) { const f = food[i], d = Math.hypot(f.x - b.x, f.y - b.y);
+      if (mag && d < mag) { f.x += (b.x - f.x) * clamp(dt * 4); f.y += (b.y - f.y) * clamp(dt * 4); }
+      if (d < r) { food.splice(i, 1); b.m += 1; } }
+  }
+  for (const a of list) { if (a.dead) continue; const ra = radius(a.m);                // bigger blobs swallow smaller ones
+    for (const o of list) { if (o === a || o.dead || T < o.shieldUntil || a.m < o.m * 1.2) continue;
+      if (Math.hypot(o.x - a.x, o.y - a.y) < ra - radius(o.m) * 0.35) { a.m += o.m * 0.8; a.eats++; o.dead = T + 4; o.m = START_M;
+        say(`😋 @${a.name} ate @${o.name}!`, a.col); sfx.gulp(); fx.push({ k: 'burst', x: o.x, y: o.y, col: o.col, t: T }); } } }
+  if (hole) { const v = blobs.get(hole.victim); const k = (T - hole.t) / 3;
+    if (v && !v.dead) { v.x += (hole.x - v.x) * clamp(dt * 3); v.y += (hole.y - v.y) * clamp(dt * 3); if (k > 0.8) { v.dead = T + 5; v.m = START_M; sfx.gulp(); } }
+    if (k > 1.2) hole = null; }
+}
+
+/* ---------------- drawing ---------------- */
+function rr(x, y, w, h, r) { X.beginPath(); X.moveTo(x + r, y); X.arcTo(x + w, y, x + w, y + h, r); X.arcTo(x + w, y + h, x, y + h, r); X.arcTo(x, y + h, x, y, r); X.arcTo(x, y, x + w, y, r); X.closePath(); }
+function drawArena() {
+  const g = X.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#141a3a'); g.addColorStop(1, '#0a0d1c'); X.fillStyle = g; X.fillRect(0, 0, W, H);
+  X.save(); rr(AX, AY, AW, AH, 28); X.fillStyle = '#10163a'; X.fill(); X.clip();
+  X.strokeStyle = 'rgba(120,150,255,0.07)'; X.lineWidth = 2; for (let x = AX; x < AX + AW; x += 60) { X.beginPath(); X.moveTo(x, AY); X.lineTo(x, AY + AH); X.stroke(); } for (let y = AY; y < AY + AH; y += 60) { X.beginPath(); X.moveTo(AX, y); X.lineTo(AX + AW, y); X.stroke(); }
+  X.restore(); X.strokeStyle = 'rgba(140,170,255,0.45)'; X.lineWidth = 4; rr(AX, AY, AW, AH, 28); X.stroke();
+}
+function drawFood() { for (const f of food) { const s = 6 + Math.sin(T * 3 + f.p) * 1.2; X.fillStyle = f.c; X.beginPath(); X.arc(f.x, f.y, s, 0, 7); X.fill(); X.globalAlpha = 0.25; X.beginPath(); X.arc(f.x, f.y, s * 2, 0, 7); X.fill(); X.globalAlpha = 1; } }
+function drawFace(b, x, y, r) {
+  const im = avatar(b.pic);
+  X.save(); X.beginPath(); X.arc(x, y, r, 0, 7); X.closePath(); X.fillStyle = b.col; X.fill();
+  if (im && im.complete && im.naturalWidth) { X.clip(); X.drawImage(im, x - r, y - r, r * 2, r * 2); }
+  else { X.fillStyle = 'rgba(0,0,0,0.35)'; X.font = `900 ${Math.round(r * 0.9)}px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle'; X.fillText(b.name[0].toUpperCase(), x, y + 2); }
+  X.restore();
+}
+function drawBlobs(leader) {
+  const list = [...blobs.values()].filter(b => !b.dead).sort((a, b) => a.m - b.m);
+  for (const b of list) {
+    const target = radius(b.m); b.dr = b.dr ? b.dr + (target - b.dr) * 0.15 : target; const r = b.dr;
+    if (T < b.fastUntil || T < b.dashUntil) { X.fillStyle = b.col; X.globalAlpha = 0.25; X.beginPath(); X.arc(b.x - b.vx * 0.08, b.y - b.vy * 0.08, r * 0.9, 0, 7); X.fill(); X.globalAlpha = 1; }
+    X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(b.x, b.y + r * 0.9, r * 0.8, r * 0.25, 0, 0, 7); X.fill();
+    drawFace(b, b.x, b.y, r - 4);
+    X.strokeStyle = b.col; X.lineWidth = 6; X.beginPath(); X.arc(b.x, b.y, r - 3, 0, 7); X.stroke();
+    if (T < b.shieldUntil) { X.strokeStyle = `rgba(120,240,255,${0.5 + Math.sin(T * 8) * 0.3})`; X.lineWidth = 4; X.beginPath(); X.arc(b.x, b.y, r + 8, 0, 7); X.stroke(); }
+    if (T < b.magnetUntil) { X.strokeStyle = 'rgba(200,150,255,0.35)'; X.setLineDash([8, 10]); X.lineWidth = 3; X.beginPath(); X.arc(b.x, b.y, 260, T, T + 6.28); X.stroke(); X.setLineDash([]); }
+    if (b === leader) crown(b.x, b.y - r - 14, 22);
+    const fz = Math.round(clamp(r * 0.38, 16, 28)); X.font = `800 ${fz}px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle';
+    const tw = X.measureText(b.name).width + 16; X.fillStyle = 'rgba(8,10,24,0.72)'; rr(b.x - tw / 2, b.y + r + 4, tw, fz + 10, (fz + 10) / 2); X.fill(); X.fillStyle = '#fff'; X.fillText(b.name, b.x, b.y + r + 9 + fz / 2);
+  }
+}
+function crown(x, y, s) { X.fillStyle = '#ffd34d'; X.strokeStyle = '#7a4a00'; X.lineWidth = 3; X.beginPath(); X.moveTo(x - s, y + s * 0.5); X.lineTo(x - s, y - s * 0.3); X.lineTo(x - s * 0.5, y + s * 0.1); X.lineTo(x, y - s * 0.6); X.lineTo(x + s * 0.5, y + s * 0.1); X.lineTo(x + s, y - s * 0.3); X.lineTo(x + s, y + s * 0.5); X.closePath(); X.fill(); X.stroke(); }
+function drawFx() {
+  for (let i = fx.length - 1; i >= 0; i--) { const e = fx[i], k = (T - e.t) / 0.8; if (k > 1) { fx.splice(i, 1); continue; }
+    X.strokeStyle = e.col; X.globalAlpha = 1 - k; X.lineWidth = 6 * (1 - k) + 1;
+    if (e.k === 'ring') { X.beginPath(); X.arc(e.x, e.y, 20 + k * 90, 0, 7); X.stroke(); }
+    else for (let j = 0; j < 10; j++) { const a = j / 10 * 6.28; X.beginPath(); X.moveTo(e.x + Math.cos(a) * k * 40, e.y + Math.sin(a) * k * 40); X.lineTo(e.x + Math.cos(a) * (k * 40 + 18), e.y + Math.sin(a) * (k * 40 + 18)); X.stroke(); }
+    X.globalAlpha = 1; }
+  if (hole) { const k = (T - hole.t) / 1.2, s = 80 * (k < 1 ? Math.sin(k * Math.PI / 2) : Math.max(0, 1 - ((T - hole.t) - 1.2) / 2.4));
+    const g = X.createRadialGradient(hole.x, hole.y, 0, hole.x, hole.y, Math.max(1, s * 1.6)); g.addColorStop(0, '#000'); g.addColorStop(0.55, '#1a0033'); g.addColorStop(1, 'rgba(120,60,255,0)');
+    X.fillStyle = g; X.beginPath(); X.arc(hole.x, hole.y, Math.max(1, s * 1.6), 0, 7); X.fill(); }
+}
+function fmt(s) { s = Math.ceil(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); }
+function drawHUD(top) {
+  X.textAlign = 'center'; X.textBaseline = 'alphabetic';
+  X.font = `900 66px ${FONT}`; X.lineWidth = 10; X.strokeStyle = '#1a0c33'; X.strokeText('SNACK ROYALE', W / 2, 86); X.fillStyle = '#ffe14a'; X.fillText('SNACK ROYALE', W / 2, 86);
+  X.font = `800 30px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText('💬 Comment anything to join!', W / 2, 132);
+  X.font = `700 24px ${FONT}`; X.fillStyle = 'rgba(255,255,255,0.75)'; X.fillText('Type left · right · up · down · dash to steer', W / 2, 166);
+  X.fillStyle = 'rgba(8,10,24,0.7)'; rr(40, 196, 320, 50, 25); X.fill(); X.font = `800 26px ${FONT}`; X.fillStyle = '#7af3ff'; X.fillText(`⏱ Round ${S.round} · ${fmt(left())}`, 200, 230);
+  if (S.best) { X.fillStyle = 'rgba(8,10,24,0.7)'; rr(40, 256, 320, 44, 22); X.fill(); X.font = `700 21px ${FONT}`; X.fillStyle = '#ffd34d'; X.fillText(`🏆 Record: ${S.best.name.slice(0, 10)} ${S.best.m}`, 200, 286); }
+  X.fillStyle = 'rgba(8,10,24,0.7)'; rr(680, 190, 360, 38 + Math.max(1, Math.min(5, top.length)) * 32, 20); X.fill();
+  X.textAlign = 'left'; X.font = `800 22px ${FONT}`; X.fillStyle = '#ffd34d'; X.fillText('TOP SNACKERS', 700, 218);
+  top.slice(0, 5).forEach((b, i) => { const y = 222 + i * 32; drawFace(b, 714, y + 15, 13); X.font = `700 21px ${FONT}`; X.fillStyle = i ? '#fff' : '#ffd34d'; X.fillText(`${i + 1}. ${b.name.slice(0, 12)}`, 736, y + 23); X.textAlign = 'right'; X.fillText(String(Math.round(b.m)), 1024, y + 23); X.textAlign = 'left'; });
+  X.textAlign = 'center';
+  feed.forEach((f, i) => { const a = clamp(6 - (T - f.t)); if (a <= 0) return; X.globalAlpha = a; X.font = `800 30px ${FONT}`; const tw = X.measureText(f.text).width + 36, y = AY + 30 + i * 52;
+    X.fillStyle = 'rgba(8,10,24,0.78)'; rr(W / 2 - tw / 2, y, tw, 44, 22); X.fill(); X.fillStyle = f.col; X.fillText(f.text, W / 2, y + 32); X.globalAlpha = 1; });
+  if (!blobs.size) { X.font = `900 46px ${FONT}`; X.fillStyle = 'rgba(255,255,255,0.85)'; X.fillText('Comment to drop in! 🍬', W / 2, AY + AH / 2); }
+}
+function drawWinner() {
+  if (!winner) return; const k = clamp((T - winner.t) / 0.6), w = winner.top[0];
+  X.fillStyle = `rgba(5,6,18,${0.7 * k})`; X.fillRect(0, 0, W, H); X.save(); X.globalAlpha = k; X.textAlign = 'center';
+  X.font = `900 54px ${FONT}`; X.fillStyle = '#ffe14a'; X.fillText(`ROUND ${winner.round} WINNER`, W / 2, 620);
+  crown(W / 2, 700, 46); drawFace(w, W / 2, 860, 130); X.strokeStyle = '#ffd34d'; X.lineWidth = 10; X.beginPath(); X.arc(W / 2, 860, 132, 0, 7); X.stroke();
+  X.font = `900 60px ${FONT}`; X.fillStyle = '#fff'; X.fillText('@' + w.name, W / 2, 1070); X.font = `800 34px ${FONT}`; X.fillStyle = '#7af3ff'; X.fillText(`Size ${w.m}`, W / 2, 1120);
+  winner.top.slice(1).forEach((b, i) => { X.font = `700 34px ${FONT}`; X.fillStyle = '#fff'; X.fillText(`${i === 0 ? '🥈' : '🥉'} ${b.name} · ${b.m}`, W / 2, 1210 + i * 56); });
+  X.font = `700 30px ${FONT}`; X.fillStyle = 'rgba(255,255,255,0.8)'; X.fillText(`New round in ${Math.max(0, Math.ceil(14 - (T - winner.t)))}…`, W / 2, 1360); X.restore();
+}
+
+/* ---------------- TikFinity ---------------- */
+function userOf(d) { const u = d.user || d, ud = u.userDetails || d.userDetails || {}, id = String(u.uniqueId || d.uniqueId || u.userId || d.userId || u.nickname || 'viewer');
+  const pics = ud.profilePictureUrls || u.profilePictureUrls || [], at = u.avatarThumb || {};
+  return { id, nick: u.nickname || d.nickname || id, pic: u.profilePictureUrl || d.profilePictureUrl || pics[pics.length - 1] || (at.urlList || at.url_list || [])[0] || '' }; }
+let lastGift = '', wsState = 'connecting', sock = null;
+function handle(msg) {
+  const ev = String(msg.event || msg.type || '').toLowerCase(), d = msg.data || msg;
+  if (ev === 'chat' || ev === 'comment') return onComment(userOf(d), String(d.comment || d.text || ''));
+  if (ev === 'like') return onLike(userOf(d), Number(d.likeCount || d.count || 1));
+  if (ev === 'follow' || (ev === 'social' && /follow/i.test(d.displayType || d.label || ''))) return onFollow(userOf(d));
+  if (ev === 'gift') {
+    const gd = d.giftDetails || {}, gg = d.gift || {}, ext = d.extendedGiftInfo || {};
+    const type = Number(d.giftType ?? gd.giftType ?? gg.gift_type ?? ext.type ?? 0), end = d.repeatEnd ?? gg.repeat_end;
+    if (type === 1 && (end === false || end === 0)) return;
+    const n = Math.max(1, Number(d.repeatCount || gg.repeat_count || 1)), dia = Number(d.diamondCount || gd.diamondCount || gg.diamond_count || ext.diamond_count || 1) * n;
+    const nm = d.giftName || gd.giftName || gg.name || ext.name || String(d.describe || '').replace(/^sent\s+/i, '') || 'gift'; lastGift = `${nm} x${n}`;
+    return onGift(userOf(d), nm, dia, n, d.giftId || gg.gift_id || gd.giftId || gd.id);
+  }
+  if (ev === 'member' || ev === 'join') { /* joining alone doesn't add a blob: a comment does */ }
+}
+function connect() {
+  try { sock = new WebSocket(WS_URL); } catch (e) { wsState = 'error'; return setTimeout(connect, 3000); }
+  sock.onopen = () => { wsState = 'connected'; };
+  sock.onmessage = (e) => { try { const m = JSON.parse(e.data); if (Array.isArray(m)) m.forEach(handle); else handle(m); } catch (err) {} };
+  sock.onclose = () => { wsState = 'reconnecting'; setTimeout(connect, 2500); };
+  sock.onerror = () => { try { sock.close(); } catch (e) {} };
+}
+connect();
+
+/* ---------------- test keys + demo ---------------- */
+const NAMES = ['mika', 'jay', 'ellie', 'noodle', 'sam', 'pixel', 'ria', 'tom', 'zoe', 'leo', 'kai', 'luna', 'ben', 'ivy', 'max', 'nori', 'yuki', 'dani', 'rex', 'coco'];
+const fakeU = () => { const n = pick(NAMES) + pick(['', '_22', 'x', '99', '.gg', '07']); return { id: n, nick: n }; };
+const anyBlob = () => { const l = [...blobs.values()]; return l.length ? { id: l[Math.floor(Math.random() * l.length)].id } : fakeU(); };
+window.addEventListener('keydown', (e) => { const k = e.key.toLowerCase();
+  if (k === 'j') for (let i = 0; i < 5; i++) onComment(fakeU(), 'hi');
+  else if (k === '1') onGift(anyBlob(), 'Rose', 1, 1); else if (k === '2') onGift(anyBlob(), 'Fire', 1, 1); else if (k === '3') onGift(anyBlob(), 'Doughnut', 30, 1); else if (k === '4') onGift(anyBlob(), 'Corgi', 299, 1);
+  else if (k === 'l') onLike(anyBlob(), 15); else if (k === 'f') onFollow(anyBlob()); else if (k === 'e') endRound(); else if (k === 'r') newRound();
+  else if (k.startsWith('arrow')) { const f = [...blobs.values()][0]; if (f) onComment({ id: f.id }, k.slice(5)); } });
+if (DEMO) setInterval(() => { const r = Math.random(); if (r < 0.5) onComment(blobs.size < 14 || Math.random() < 0.3 ? fakeU() : anyBlob(), pick(['hi', 'left', 'right', 'up', 'down', 'dash', 'lol'])); else if (r < 0.8) onLike(anyBlob(), 10); else if (r < 0.85) onGift(anyBlob(), pick(['Rose', 'Fire', 'Doughnut']), 1, 1); }, 1200);
+
+/* ---------------- loop ---------------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; T += dt;
+  tick(dt);
+  const top = ranked();
+  drawArena(); drawFood(); drawBlobs(top[0]); drawFx(); drawHUD(top); drawWinner();
+  if (DEBUG) { X.textAlign = 'left'; X.font = `700 22px ${FONT}`; X.fillStyle = wsState === 'connected' ? '#7aff9a' : '#ff8a8a'; X.fillText(`● ${wsState} · ${blobs.size} blobs · ${food.length} snacks${lastGift ? ' · last gift: ' + lastGift : ''}`, 30, H - 34); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
