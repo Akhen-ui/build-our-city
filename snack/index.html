@@ -72,12 +72,26 @@ function blobOf(u) {
 const DIRS = [[/\b(left|l|a)\b|⬅️|👈/i, -1, 0], [/\b(right|r|d)\b|➡️|👉/i, 1, 0], [/\b(up|u|w)\b|⬆️|👆/i, 0, -1], [/\b(down|s)\b|⬇️|👇/i, 0, 1]];
 function onComment(u, text) {
   if (HOSTS.includes(String(u.id).toLowerCase()) && /^\s*!/.test(text)) return host(text);
-  const b = blobOf(u); if (b.dead) return;
+  const isNew = !blobs.has(u.id), b = blobOf(u);
+  if (isNew) say(`👋 @${b.name} dropped in!`, b.col);
+  b.bubble = String(text).slice(0, 40); b.bubbleT = T;                 // their comment pops up above their blob
+  if (b.dead) return;
+  if (!isNew && T - (b.chatT || -99) > 6) { b.chatT = T; b.m += 3; b.pulse = T; }   // chatting feeds your blob a little (once per 6 s)
+  const tl = String(text).toLowerCase();
+  if (/(revenge|payback)/.test(tl) && b.foe && blobs.get(b.foe) && !blobs.get(b.foe).dead && T - b.foeT < 120) {   // go after whoever ate you
+    b.hunt = b.foe; b.huntUntil = T + 8; b.fastUntil = Math.max(b.fastUntil, T + 5); say(`😤 @${b.name} wants revenge on @${blobs.get(b.foe).name}!`, '#ff8a8a'); return; }
+  for (const o of blobs.values()) {                                    // mention another viewer to chase them
+    if (o === b || o.dead || o.name.length < 3) continue;
+    if (tl.includes(o.name.toLowerCase()) || tl.includes('@' + o.id.toLowerCase())) { b.hunt = o.id; b.huntUntil = T + 8; if (T - (b.huntSay || -99) > 15) { b.huntSay = T; say(`🎯 @${b.name} is chasing @${o.name}!`, b.col); } break; }
+  }
   let dx = 0, dy = 0; for (const [re, x, y] of DIRS) if (re.test(text)) { dx += x; dy += y; }
   if (dx || dy) { const l = Math.hypot(dx, dy); b.dir = [dx / l, dy / l]; b.dirUntil = T + 4; }
   if (/\b(dash|boost|go+|zoom)\b|💨/i.test(text) && T > b.dashCD) { b.dashUntil = T + 1.2; b.dashCD = T + 8; }
 }
-function onLike(u, n) { const b = blobOf(u); for (let i = 0; i < Math.min(20, n); i++) addFood(b.x + rnd(-140, 140), b.y + rnd(-140, 140)); }
+function onLike(u, n) {
+  const b = blobOf(u); b.pulse = T; for (let i = 0; i < Math.min(20, n); i++) addFood(b.x + rnd(-140, 140), b.y + rnd(-140, 140));
+  S.likes = (S.likes || 0) + n; if (S.likes >= (S.likeGoal || 500)) { S.likeGoal = (S.likeGoal || 500) + 500; startMini('rain', '❤️ Likes goal! Snack rain for everyone!'); }
+}
 function onFollow(u) { const b = blobOf(u); b.shieldUntil = T + 10; say(`🛡️ @${b.name} has a shield!`, '#7af3ff'); sfx.power(); }
 const GIFTS = [
   { keys: ['rose'], go: (b, n) => { b.m += 40 * n; say(`🌹 @${b.name} grew bigger!`, '#ffb3c8'); } },
@@ -110,7 +124,17 @@ function endRound() {
   if (!S.best || top[0].m > S.best.m) S.best = { name: top[0].name, m: Math.round(top[0].m) };
   sfx.win(); save();
 }
-function newRound() {
+let mini = null, nextMini = 360, bounty = null;
+const MINIS = ['rain', 'golden', 'bounty', 'speed'];
+function startMini(k, text) {
+  mini = { k, t: T, end: T + (k === 'speed' ? 25 : 20) };
+  if (k === 'rain') { for (let i = 0; i < 220; i++) addFood(); say(text || '🍬 SNACK RAIN!', '#ffe14a'); }
+  else if (k === 'golden') { for (let i = 0; i < 6; i++) { addFood(); food[food.length - 1].gold = 1; } say(text || '✨ Golden snacks! Worth 25 each!', '#ffd34d'); }
+  else if (k === 'bounty') { const l = ranked(); if (l.length >= 2) { bounty = l[0].id; say(text || `💰 BOUNTY on @${l[0].name}! Eat them for +60!`, '#ffb36b'); } else mini = null; }
+  else if (k === 'speed') say(text || '⚡ SPEED RUSH! Everyone is fast!', '#7af3ff');
+  sfx.power();
+}
+function newRound() { mini = null; bounty = null; nextMini = T + 360; S.frenzySaid = 0;
   winner = null; S.round++; S.roundStart = Date.now();
   for (const b of blobs.values()) { Object.assign(b, { m: START_M, dead: 0, shieldUntil: T + 3, fastUntil: 0, magnetUntil: 0 }); [b.x, b.y] = spot(30); }
   food.length = 0; for (let i = 0; i < FOOD_MAX; i++) addFood(); say(`🍬 Round ${S.round} starts! Comment to join`, '#ffe14a'); save();
@@ -120,14 +144,19 @@ function newRound() {
 function tick(dt) {
   if (winner) { if (T - winner.t > 14) newRound(); return; }
   if (left() <= 0) return endRound();
-  for (let i = 0; i < 30 * dt && food.length < FOOD_MAX; i++) addFood();
+  const frenzy = left() < 300; if (frenzy && !S.frenzySaid) { S.frenzySaid = 1; say('⏰ FINAL 5 MINUTES! Double snacks!', '#ff8a8a'); }
+  for (let i = 0; i < 30 * dt && food.length < FOOD_MAX * (frenzy ? 1.8 : 1); i++) addFood();
+  if (!mini && T > nextMini && blobs.size >= 2) { nextMini = T + 360; startMini(pick(MINIS)); }
+  if (mini && T > mini.end) { if (mini.k === 'bounty' && bounty) { const v = blobs.get(bounty); if (v) say(`💰 @${v.name} survived the bounty!`, '#ffb36b'); } mini = null; bounty = null; }
   const list = [...blobs.values()];
   for (const b of list) {
     if (b.dead) { if (T > b.dead) { b.dead = 0; b.m = START_M; [b.x, b.y] = spot(30); b.shieldUntil = T + 3; } continue; }
     if (T - b.seen > 1200) { blobs.delete(b.id); continue; }          // gone for 20 minutes: leave the arena
     const r = radius(b.m);
     let tx = 0, ty = 0;
+    const hunted = b.hunt && T < b.huntUntil ? blobs.get(b.hunt) : null;
     if (b.dir && T < b.dirUntil) [tx, ty] = b.dir;
+    else if (hunted && !hunted.dead) { tx = hunted.x - b.x; ty = hunted.y - b.y; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l; }
     else {                                                            // roam: flee bigger blobs, chase smaller ones, else the nearest snack
       let flee = null, chase = null, fd = 1e9, cd = 1e9;
       for (const o of list) { if (o === b || o.dead) continue; const d = Math.hypot(o.x - b.x, o.y - b.y) - radius(o.m);
@@ -138,7 +167,7 @@ function tick(dt) {
         if (best && bd < 380 * 380) { tx = best.x - b.x; ty = best.y - b.y; } else { b.wander += rnd(-0.6, 0.6) * dt; tx = Math.cos(b.wander); ty = Math.sin(b.wander); } }
       const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
     }
-    let sp = 230 / (1 + r / 55); if (T < b.fastUntil) sp *= 1.6; if (T < b.dashUntil) sp *= 2.2;
+    let sp = 230 / (1 + r / 55); if (T < b.fastUntil || (mini && mini.k === 'speed')) sp *= 1.6; if (T < b.dashUntil) sp *= 2.2;
     b.vx += (tx * sp - b.vx) * clamp(dt * 3); b.vy += (ty * sp - b.vy) * clamp(dt * 3);
     b.x = clamp(b.x + b.vx * dt, AX + r, AX + AW - r); b.y = clamp(b.y + b.vy * dt, AY + r, AY + AH - r);
     if (b.x <= AX + r + 1 || b.x >= AX + AW - r - 1) b.wander = Math.PI - b.wander; if (b.y <= AY + r + 1 || b.y >= AY + AH - r - 1) b.wander = -b.wander;
@@ -146,12 +175,14 @@ function tick(dt) {
     const mag = T < b.magnetUntil ? 260 : 0;
     for (let i = food.length - 1; i >= 0; i--) { const f = food[i], d = Math.hypot(f.x - b.x, f.y - b.y);
       if (mag && d < mag) { f.x += (b.x - f.x) * clamp(dt * 4); f.y += (b.y - f.y) * clamp(dt * 4); }
-      if (d < r) { food.splice(i, 1); b.m += 1; } }
+      if (d < r) { b.m += f.gold ? 25 : 1; if (f.gold) { say(`✨ @${b.name} grabbed a golden snack!`, '#ffd34d'); fx.push({ k: 'ring', x: f.x, y: f.y, col: '#ffd34d', t: T }); } food.splice(i, 1); } }
   }
   for (const a of list) { if (a.dead) continue; const ra = radius(a.m);                // bigger blobs swallow smaller ones
     for (const o of list) { if (o === a || o.dead || T < o.shieldUntil || a.m < o.m * 1.2) continue;
-      if (Math.hypot(o.x - a.x, o.y - a.y) < ra - radius(o.m) * 0.35) { a.m += o.m * 0.8; a.eats++; o.dead = T + 4; o.m = START_M;
-        say(`😋 @${a.name} ate @${o.name}!`, a.col); sfx.gulp(); fx.push({ k: 'burst', x: o.x, y: o.y, col: o.col, t: T }); } } }
+      if (Math.hypot(o.x - a.x, o.y - a.y) < ra - radius(o.m) * 0.35) { a.m += o.m * 0.8; a.eats++; a.streak = (a.streak || 0) + 1; o.streak = 0; o.dead = T + 4; o.m = START_M; o.foe = a.id; o.foeT = T;
+        if (bounty === o.id) { a.m += 60; bounty = null; mini = null; say(`💰 @${a.name} claimed the bounty on @${o.name}!`, '#ffd34d'); }
+        else if (a.streak >= 3) say(`🔥 @${a.name} is on a ${a.streak}-snack streak!`, '#ffb36b');
+        else say(`😋 @${a.name} ate @${o.name}! (type REVENGE)`, a.col); sfx.gulp(); fx.push({ k: 'burst', x: o.x, y: o.y, col: o.col, t: T }); } } }
   if (hole) { const v = blobs.get(hole.victim); const k = (T - hole.t) / 3;
     if (v && !v.dead) { v.x += (hole.x - v.x) * clamp(dt * 3); v.y += (hole.y - v.y) * clamp(dt * 3); if (k > 0.8) { v.dead = T + 5; v.m = START_M; sfx.gulp(); } }
     if (k > 1.2) hole = null; }
@@ -165,7 +196,7 @@ function drawArena() {
   X.strokeStyle = 'rgba(120,150,255,0.07)'; X.lineWidth = 2; for (let x = AX; x < AX + AW; x += 60) { X.beginPath(); X.moveTo(x, AY); X.lineTo(x, AY + AH); X.stroke(); } for (let y = AY; y < AY + AH; y += 60) { X.beginPath(); X.moveTo(AX, y); X.lineTo(AX + AW, y); X.stroke(); }
   X.restore(); X.strokeStyle = 'rgba(140,170,255,0.45)'; X.lineWidth = 4; rr(AX, AY, AW, AH, 28); X.stroke();
 }
-function drawFood() { for (const f of food) { const s = 6 + Math.sin(T * 3 + f.p) * 1.2; X.fillStyle = f.c; X.beginPath(); X.arc(f.x, f.y, s, 0, 7); X.fill(); X.globalAlpha = 0.25; X.beginPath(); X.arc(f.x, f.y, s * 2, 0, 7); X.fill(); X.globalAlpha = 1; } }
+function drawFood() { for (const f of food) { if (f.gold) { const s = 11 + Math.sin(T * 5 + f.p) * 2; X.fillStyle = '#ffd34d'; X.beginPath(); X.arc(f.x, f.y, s, 0, 7); X.fill(); X.globalAlpha = 0.35; X.beginPath(); X.arc(f.x, f.y, s * 2.4, 0, 7); X.fill(); X.globalAlpha = 1; continue; } const s = 6 + Math.sin(T * 3 + f.p) * 1.2; X.fillStyle = f.c; X.beginPath(); X.arc(f.x, f.y, s, 0, 7); X.fill(); X.globalAlpha = 0.25; X.beginPath(); X.arc(f.x, f.y, s * 2, 0, 7); X.fill(); X.globalAlpha = 1; } }
 function drawFace(b, x, y, r) {
   const im = avatar(b.pic);
   X.save(); X.beginPath(); X.arc(x, y, r, 0, 7); X.closePath(); X.fillStyle = b.col; X.fill();
@@ -176,7 +207,7 @@ function drawFace(b, x, y, r) {
 function drawBlobs(leader) {
   const list = [...blobs.values()].filter(b => !b.dead).sort((a, b) => a.m - b.m);
   for (const b of list) {
-    const target = radius(b.m); b.dr = b.dr ? b.dr + (target - b.dr) * 0.15 : target; const r = b.dr;
+    const target = radius(b.m) * (1 + 0.12 * Math.max(0, 1 - (T - (b.pulse || -9)) / 0.35)); b.dr = b.dr ? b.dr + (target - b.dr) * 0.25 : target; const r = b.dr;
     if (T < b.fastUntil || T < b.dashUntil) { X.fillStyle = b.col; X.globalAlpha = 0.25; X.beginPath(); X.arc(b.x - b.vx * 0.08, b.y - b.vy * 0.08, r * 0.9, 0, 7); X.fill(); X.globalAlpha = 1; }
     X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(b.x, b.y + r * 0.9, r * 0.8, r * 0.25, 0, 0, 7); X.fill();
     drawFace(b, b.x, b.y, r - 4);
@@ -184,8 +215,19 @@ function drawBlobs(leader) {
     if (T < b.shieldUntil) { X.strokeStyle = `rgba(120,240,255,${0.5 + Math.sin(T * 8) * 0.3})`; X.lineWidth = 4; X.beginPath(); X.arc(b.x, b.y, r + 8, 0, 7); X.stroke(); }
     if (T < b.magnetUntil) { X.strokeStyle = 'rgba(200,150,255,0.35)'; X.setLineDash([8, 10]); X.lineWidth = 3; X.beginPath(); X.arc(b.x, b.y, 260, T, T + 6.28); X.stroke(); X.setLineDash([]); }
     if (b === leader) crown(b.x, b.y - r - 14, 22);
+    if (bounty === b.id) { X.font = `900 30px ${FONT}`; X.textAlign = 'center'; X.fillText('💰', b.x + r * 0.8, b.y - r * 0.7); X.strokeStyle = `rgba(255,180,80,${0.6 + Math.sin(T * 10) * 0.3})`; X.lineWidth = 5; X.beginPath(); X.arc(b.x, b.y, r + 12, 0, 7); X.stroke(); }
+    if (b.hunt && T < b.huntUntil) { const h = blobs.get(b.hunt); if (h && !h.dead) { X.strokeStyle = b.col; X.globalAlpha = 0.35; X.setLineDash([10, 12]); X.lineWidth = 3; X.beginPath(); X.moveTo(b.x, b.y); X.lineTo(h.x, h.y); X.stroke(); X.setLineDash([]); X.globalAlpha = 1; } }
     const fz = Math.round(clamp(r * 0.38, 16, 28)); X.font = `800 ${fz}px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle';
     const tw = X.measureText(b.name).width + 16; X.fillStyle = 'rgba(8,10,24,0.72)'; rr(b.x - tw / 2, b.y + r + 4, tw, fz + 10, (fz + 10) / 2); X.fill(); X.fillStyle = '#fff'; X.fillText(b.name, b.x, b.y + r + 9 + fz / 2);
+  }
+}
+function drawBubbles() {
+  for (const b of blobs.values()) {
+    if (b.dead || !b.bubble || T - b.bubbleT > 4) continue; const a = clamp(4 - (T - b.bubbleT)), r = b.dr || radius(b.m);
+    X.globalAlpha = a; X.font = `700 24px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle';
+    const tw = Math.min(380, X.measureText(b.bubble).width + 28), y = b.y - r - (b.m > 0 ? 44 : 40), x = clamp(b.x, AX + tw / 2, AX + AW - tw / 2);
+    X.fillStyle = 'rgba(255,255,255,0.95)'; rr(x - tw / 2, y - 22, tw, 44, 18); X.fill(); X.beginPath(); X.moveTo(b.x - 8, y + 20); X.lineTo(b.x + 8, y + 20); X.lineTo(b.x, y + 32); X.fill();
+    X.fillStyle = '#1a1a2a'; X.fillText(b.bubble, x, y + 1, tw - 20); X.globalAlpha = 1; X.textBaseline = 'alphabetic';
   }
 }
 function crown(x, y, s) { X.fillStyle = '#ffd34d'; X.strokeStyle = '#7a4a00'; X.lineWidth = 3; X.beginPath(); X.moveTo(x - s, y + s * 0.5); X.lineTo(x - s, y - s * 0.3); X.lineTo(x - s * 0.5, y + s * 0.1); X.lineTo(x, y - s * 0.6); X.lineTo(x + s * 0.5, y + s * 0.1); X.lineTo(x + s, y - s * 0.3); X.lineTo(x + s, y + s * 0.5); X.closePath(); X.fill(); X.stroke(); }
@@ -204,7 +246,7 @@ function drawHUD(top) {
   X.textAlign = 'center'; X.textBaseline = 'alphabetic';
   X.font = `900 66px ${FONT}`; X.lineWidth = 10; X.strokeStyle = '#1a0c33'; X.strokeText('SNACK ROYALE', W / 2, 86); X.fillStyle = '#ffe14a'; X.fillText('SNACK ROYALE', W / 2, 86);
   X.font = `800 30px ${FONT}`; X.fillStyle = '#ffffff'; X.fillText('💬 Comment anything to join!', W / 2, 132);
-  X.font = `700 24px ${FONT}`; X.fillStyle = 'rgba(255,255,255,0.75)'; X.fillText('Type left · right · up · down · dash to steer', W / 2, 166);
+  X.font = `700 24px ${FONT}`; X.fillStyle = 'rgba(255,255,255,0.75)'; X.fillText(['Type left · right · up · down · dash to steer', 'Type a name to chase that player 🎯', 'Got eaten? Type REVENGE 😤', 'Every comment makes you a bit bigger 💬', 'Likes drop snacks near you ❤️'][Math.floor(T / 6) % 5], W / 2, 166);
   X.fillStyle = 'rgba(8,10,24,0.7)'; rr(40, 196, 320, 50, 25); X.fill(); X.font = `800 26px ${FONT}`; X.fillStyle = '#7af3ff'; X.fillText(`⏱ Round ${S.round} · ${fmt(left())}`, 200, 230);
   if (S.best) { X.fillStyle = 'rgba(8,10,24,0.7)'; rr(40, 256, 320, 44, 22); X.fill(); X.font = `700 21px ${FONT}`; X.fillStyle = '#ffd34d'; X.fillText(`🏆 Record: ${S.best.name.slice(0, 10)} ${S.best.m}`, 200, 286); }
   X.fillStyle = 'rgba(8,10,24,0.7)'; rr(680, 190, 360, 38 + Math.max(1, Math.min(5, top.length)) * 32, 20); X.fill();
@@ -214,6 +256,13 @@ function drawHUD(top) {
   feed.forEach((f, i) => { const a = clamp(6 - (T - f.t)); if (a <= 0) return; X.globalAlpha = a; X.font = `800 30px ${FONT}`; const tw = X.measureText(f.text).width + 36, y = AY + 30 + i * 52;
     X.fillStyle = 'rgba(8,10,24,0.78)'; rr(W / 2 - tw / 2, y, tw, 44, 22); X.fill(); X.fillStyle = f.col; X.fillText(f.text, W / 2, y + 32); X.globalAlpha = 1; });
   if (!blobs.size) { X.font = `900 46px ${FONT}`; X.fillStyle = 'rgba(255,255,255,0.85)'; X.fillText('Comment to drop in! 🍬', W / 2, AY + AH / 2); }
+}
+function drawMini() {
+  const k = mini ? mini.k : left() < 300 ? 'frenzy' : null; if (!k) return;
+  const txt = { rain: '🍬 SNACK RAIN', golden: '✨ GOLDEN SNACKS', bounty: '💰 BOUNTY HUNT', speed: '⚡ SPEED RUSH', frenzy: '⏰ FINAL MINUTES' }[k];
+  const sec = mini ? Math.max(0, Math.ceil(mini.end - T)) : Math.ceil(left());
+  X.textAlign = 'center'; X.font = `900 22px ${FONT}`; const label = txt + '  ' + (mini ? sec + 's' : fmt(sec)), tw = Math.min(300, X.measureText(label).width + 30);
+  X.fillStyle = `rgba(255,120,60,${0.85 + Math.sin(T * 6) * 0.1})`; rr(520 - tw / 2, 300, tw, 44, 22); X.fill(); X.fillStyle = '#fff'; X.fillText(label, 520, 330, tw - 16);
 }
 function drawWinner() {
   if (!winner) return; const k = clamp((T - winner.t) / 0.6), w = winner.top[0];
@@ -271,7 +320,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; T += dt;
   tick(dt);
   const top = ranked();
-  drawArena(); drawFood(); drawBlobs(top[0]); drawFx(); drawHUD(top); drawWinner();
+  drawArena(); drawFood(); drawBlobs(top[0]); drawBubbles(); drawFx(); drawHUD(top); drawMini(); drawWinner();
   if (DEBUG) { X.textAlign = 'left'; X.font = `700 22px ${FONT}`; X.fillStyle = wsState === 'connected' ? '#7aff9a' : '#ff8a8a'; X.fillText(`● ${wsState} · ${blobs.size} blobs · ${food.length} snacks${lastGift ? ' · last gift: ' + lastGift : ''}`, 30, H - 34); }
   requestAnimationFrame(frame);
 }
