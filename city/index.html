@@ -427,7 +427,7 @@ function addPoints(n) {
   if (resetAt || nuke) return;
   S.likePts += n;
   while (S.likePts >= needFor(S.likeBuilt)) {
-    const type = LIKE_BUILDS[S.likeBuilt % LIKE_BUILDS.length], label = type === 'shop' ? (lastCommenter ? lastCommenter.slice(0, 10) + "'s " : '') + pick(SHOP_KINDS) : null;
+    const type = LIKE_BUILDS[S.likeBuilt % LIKE_BUILDS.length]; vo(type); const label = type === 'shop' ? (lastCommenter ? lastCommenter.slice(0, 10) + "'s " : '') + pick(SHOP_KINDS) : null;
     const i = build(type, label ? { label } : {}); if (i < 0) { S.likePts = 0; break; }
     S.likePts -= needFor(S.likeBuilt); S.likeBuilt++;
     toast(type === 'shop' ? `🏪 ${label} opened!` : `${BUILD[type][0]} Likes built a ${BUILD[type][1]}!`, YEL); chord([523, 659, 784]); focusOn(i, `${BUILD[type][0]} ${label || 'New ' + BUILD[type][1]}`, 3);
@@ -435,10 +435,28 @@ function addPoints(n) {
   dirty = true;
 }
 function houseOf(p) { const i = S.owners[p.id]; return i != null && S.plots[i] && S.plots[i].owner === p.id ? i : -1; }
+/* ---------------- voice clips: smooth pre-recorded lines (no names), on unless ?voice=0 ---------------- */
+const VO_ON = Q.get('voice') !== '0' && SOUND, VO_VOL = clamp(Number(Q.get('vovol') || 0.9), 0, 1.5);
+const VO = { idx: null, buf: {}, q: [], cd: {}, busy: 0 };
+if (VO_ON) fetch('vo/index.json').then(r => r.json()).then(j => { VO.idx = j; }).catch(() => {});
+function vo(key, urgent) {
+  if (!VO_ON || !VO.idx || !VO.idx[key]) return;
+  if (T - (VO.cd[key] ?? -99) < (urgent ? 4 : 12)) return; VO.cd[key] = T;   // the same line never repeats back to back
+  if (VO.q.length >= 2) { if (!urgent) return; VO.q.length = 1; }
+  if (urgent) VO.q.unshift(key); else VO.q.push(key);
+}
+function voTick() {
+  if (!VO.q.length || T < VO.busy) return;
+  const key = VO.q.shift(), fn = pick(VO.idx[key]); VO.busy = T + 20;
+  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  const ctx = AC; (VO.buf[fn] ? Promise.resolve(VO.buf[fn]) : fetch('vo/' + fn).then(r => r.arrayBuffer()).then(ab => ctx.decodeAudioData(ab)).then(b => (VO.buf[fn] = b)))
+    .then(b => { const src = ctx.createBufferSource(), g = ctx.createGain(); src.buffer = b; g.gain.value = VO_VOL; src.connect(g); g.connect(ctx.destination); src.start(); VO.busy = T + b.duration + 0.9; if (window.__vo) window.__vo.push(key); })
+    .catch(() => { VO.busy = T + 1; });
+}
 function claimHouse(p, quiet) {
   const have = houseOf(p); if (have >= 0) return have;
   const i = build('house', Object.assign({ owner: p.id, nick: p.name, star: !!S.followers[p.id] }, cev && cev.type === 'lucky' ? { gold: true } : {})); if (i < 0) return -1;
-  S.owners[p.id] = i; focusOn(i, `🏠 ${p.name}'s new house!`); toast(`🏠 @${p.name} got a house!`, '#ffe9a8'); chord([659, 784, 988]);
+  S.owners[p.id] = i; vo('house'); focusOn(i, `🏠 ${p.name}'s new house!`); toast(`🏠 @${p.name} got a house!`, '#ffe9a8'); chord([659, 784, 988]);
   if (!quiet && VOICE_ON) vq.house.push(sayName(p)); return i;
 }
 function growHouse(p, n) {
@@ -601,7 +619,7 @@ function trafficTick(dt) {
 /* ---------------- events from TikTok ---------------- */
 const WEATHER = { sun: { icon: '☀️', label: 'Clear' }, rain: { icon: '🌧️', label: 'Rain' }, snow: { icon: '❄️', label: 'Snow' }, storm: { icon: '⛈️', label: 'Storm' }, wind: { icon: '🌬️', label: 'Windy' }, fall: { icon: '🍂', label: 'Autumn' } };
 const WORDS = [[/\b(rain|rainy)\b/i, 'rain'], [/\b(snow|snowy)\b/i, 'snow'], [/\b(sun|sunny|sunshine|clear)\b/i, 'sun'], [/\b(storm|thunder|lightning)\b/i, 'storm'], [/\b(wind|windy)\b/i, 'wind'], [/\b(fall|autumn)\b/i, 'fall'], [/\bnight\b/i, 'night'], [/\bday\b/i, 'day']];
-function setWeather(type, by) {
+function setWeather(type, by) { if (by) vo(type === 'clear' ? 'sun' : type);
   if (type === 'night' || type === 'day') { const n = type === 'night'; if (S.night !== n) { S.night = n; SPR.clear(); ground = null; dirty = true; toast(`${n ? '🌙 Night' : '☀️ Day'} time${by ? ' — by @' + by : ''}`); return true; } return false; }
   if (weather.type !== type) { if (type === 'fall' || weather.type === 'fall') SPR.clear(); weather.type = type; weather.k = Math.max(weather.k, 0.45); S.weather = type; dirty = true; toast(`${WEATHER[type].icon} ${WEATHER[type].label}${by ? ' — by @' + by : ''}`, '#bfe8ff'); beep(880, 0.08); return true; }
   weather.k = clamp(weather.k + 0.08); return false;
@@ -664,6 +682,7 @@ function onGift(u, gift, coins, count = 1, gid) {
   for (let i = 0; i < 20; i++) sparks.push({ x: rnd(300, 780), y: rnd(1000, 1200), vx: rnd(-200, 200), vy: rnd(-320, -80), t: T, c: [YEL, PINK, TEAL][i % 3] });
   if (G.build === 'house') {
     const r = growHouse(p, Math.min(count, MAXF)); if (!r) { toast(`🎁 @${p.name} sent ${name}!`, '#ffe9a8'); return; }
+    vo(r.another ? 'another' : r.upgrade ? 'upgrade' : r.made ? 'house' : 'grow');
     if (r.another) { toast(`🏘️ @${p.name} got another house!`, '#ffe9a8'); chord([659, 880, 1175]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: 'another' }); return; }
     if (r.upgrade) { toast(r.tierUp ? `${r.tierUp.icon} @${p.name}'s house got ${r.tierUp.name}!` : `👑 @${p.name}'s house is fully upgraded!`, '#ffe9a8'); chord([659, 880, 1175]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: 'tierup' }); return; }
     toast(r.made ? `🏠 @${p.name} got a house!` : `⬆️ @${p.name}'s house grew to ${S.plots[r.i].floors} floors!`, '#ffe9a8'); chord([784, 988]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type: r.made ? 'newhouse' : 'house' }); return;
@@ -676,7 +695,7 @@ function onGift(u, gift, coins, count = 1, gid) {
   const [ic, one, many] = BUILD[type];
   toast(made ? `${ic} @${p.name} built ${made > 1 ? made + ' ' + many : 'a ' + one}!` : `🎁 @${p.name} sent ${name}!`, '#ffe9a8');
   if (last >= 0) focusOn(last, `${ic} ${p.name}'s ${one}`, type === 'heart' ? 5 : 4);
-  if (type === 'tower' && made) { [0, 900, 1800].forEach(d => setTimeout(() => bell(196), d)); chimes.push({ i: last, t: T }); const r = growHouse(p, 1); if (r) toast(`🕰️ Bonus: @${p.name}'s house +1 floor!`, '#ffe9a8'); }
+  if (type === 'tower' && made) { vo('tower'); [0, 900, 1800].forEach(d => setTimeout(() => bell(196), d)); chimes.push({ i: last, t: T }); const r = growHouse(p, 1); if (r) toast(`🕰️ Bonus: @${p.name}'s house +1 floor!`, '#ffe9a8'); }
   if (type === 'heart' && made) { const r = growHouse(p, 2); if (r) { S.plots[r.i].gold = true; SPR.delete(r.i); toast(`💙 Bonus: @${p.name}'s house +2 floors and a golden roof!`, '#9ad8ff'); } }
   if (type === 'heart') { p.crown = true; fireT = T; rainbowT = T; shakeT = T; chord([523, 659, 784, 1047], 0.3); say(`Wow! Thank you so much, ${sn}, for ${thing}! A giant skyscraper, and fireworks for everyone!`); }
   else if (type === 'watch') { chord([784, 988]); if (VOICE_ON) vq.gift.push({ n: sn, thing, type }); }
@@ -689,14 +708,14 @@ function onFollow(u) {
   let i = houseOf(p);
   if (i < 0) i = claimHouse(p, true); else { const b = S.plots[i]; b.floors = Math.min(MAXF, b.floors + 1); b.char = false; b.t = T; pops.push({ i, t: T }); }
   if (i >= 0) { S.plots[i].star = true; focusOn(i, `⭐ ${p.name}'s golden house`); }
-  toast(`⭐ @${p.name} followed → golden house!`, '#ffe08a'); if (VOICE_ON) vq.follow.push(sayName(p)); beep(1046, 0.12, 'triangle', 0.05);
+  vo('follow'); toast(`⭐ @${p.name} followed → golden house!`, '#ffe08a'); if (VOICE_ON) vq.follow.push(sayName(p)); beep(1046, 0.12, 'triangle', 0.05);
 }
 function onShare(u) { const p = person(u); if (VOICE_ON) vq.share.push(sayName(p)); p.jump = T; for (let i = 0; i < 90; i++) confetti.push({ x: rnd(0, W), y: rnd(-300, 0), vx: rnd(-40, 40), vy: rnd(180, 360), r: rnd(0, 6), c: [PINK, YEL, TEAL, BLUE, GREEN][i % 5] }); toast(`🔁 @${p.name} shared the city!`, '#c8f0ff'); chord([660, 880]); }
 
 /* ---------------- the NUKE ---------------- */
 const debris = [];
 function startNuke(p, label) {
-  abortEvent(); nuke = { t: T, by: p ? p.name : 'the host', blasted: false }; focusQ.length = 0; focus = null;
+  abortEvent(); vo('nuke', true); nuke = { t: T, by: p ? p.name : 'the host', blasted: false }; focusQ.length = 0; focus = null;
   toast(`☢️ @${nuke.by} launched a NUKE${label ? ' with ' + label : ''}!`, '#ffb08a');
   say(p ? `Uh oh! ${sayName(p)} just launched a nuke! Everybody run!` : 'Uh oh! A nuke is coming! Everybody run!', true);
   for (const q of people.values()) if (Math.random() < 0.3) { q.bubble = pick(['AAAH!', 'RUN!!', 'not my house 😭', 'nooo', 'MOM!']); q.bubbleT = T + rnd(0, 1.5); }
@@ -704,7 +723,7 @@ function startNuke(p, label) {
 function blast() {
   nuke.blasted = true; shakeT = T; boom(); const [mx, my] = iso(MID, MID);
   for (const k in S.plots) { const pb = S.plots[k]; if (survives(pb) || (pb.type === 'part' && survives(S.plots[pb.of]))) continue; const i = +k, s = spriteFor(i, S.plots[k]), [wx, wy] = iso(PLOTS[i].gx, PLOTS[i].gy), a = Math.atan2(wy - my, wx - mx); debris.push({ s, x: wx, y: wy, vx: Math.cos(a) * rnd(700, 1300), vy: rnd(-1500, -900), vr: rnd(-5, 5), r: 0, t: T }); }
-  S.regen = null; wipeCity(); people.clear();   // the nuke resets everything: all houses, buildings, people and progress
+  S.regen = null; wipeCity(); people.clear(); setTimeout(() => vo('newcity', true), 4000);   // the nuke resets everything: all houses, buildings, people and progress
 }
 function regenCity() {   // after the nuke, every viewer's house (and gift building) grows back
   const r = S.regen; S.regen = null; if (!r) return; SPR.clear();
@@ -774,7 +793,7 @@ function bName(b) { return b.type === 'house' ? (b.nick ? `${b.nick}'s house` : 
 function activeViewers() { let n = 0; for (const p of people.values()) if (T - p.seen < 90) n++; return n; }
 function plotTop(i) { const [x, y] = plotCenter(i), b = S.plots[i]; return [x, y - (b ? bh(b) : 40) * 0.92]; }
 
-function startEvent(type, by) {
+function startEvent(type, by) { setTimeout(() => { if (cev && cev.type === type) vo(type, true); }, 50);
   if (nuke || !EV_INFO[type]) return false;
   if (cev) abortEvent();
   const I = EV_INFO[type], e = Object.assign({ type, t: T, end: T + I.dur, by }, I);
@@ -1013,7 +1032,7 @@ function eventCard() {
 }
 
 /* ---------------- Ice Cream Cone = start a fire (griefing, but nobody loses a house) ---------------- */
-function giftFire(p, count) { if (nuke) return; for (let k = 0; k < Math.min(count, 3); k++) lightFire(p.name); }
+function giftFire(p, count) { if (nuke) return; vo('fire', true); for (let k = 0; k < Math.min(count, 3); k++) lightFire(p.name); }
 function lightFire(by) {
   const ks = Object.keys(S.plots).map(Number).filter(i => !S.plots[i].hidden && !burning(i) && !S.plots[i].big && !S.plots[i].ruin && !['park', 'fountain', 'part'].includes(S.plots[i].type));
   if (!ks.length) { toast(`🔥 @${by}'s fire had nothing to burn!`); return; }
@@ -1040,7 +1059,7 @@ function goalPill() {
 
 /* ---------------- Doughnut = meteor: smashes a random part of town (never gift towers) ---------------- */
 const meteors = [], shower = [];
-function meteorStrike(p, count) {
+function meteorStrike(p, count) { vo('meteor', true);
   if (nuke) return; const ks = Object.keys(S.plots).map(Number);
   for (let m = 0; m < Math.min(count, 3); m++) {
     const i = ks.length ? pick(ks) : pick(ORDER), [x, y] = plotCenter(i);
@@ -1167,7 +1186,7 @@ function dragonBurn() {   // the dragon sets 3–10 houses on fire: the bigger t
   toast(`🐉 The dragon set ${n} house${n > 1 ? 's' : ''} on fire! Type WATER 🚒`, '#ff6a6a'); fireSaidT = T;
   say(`The dragon set ${n} houses on fire! Type water to call the firefighters!`, true); nz(2, 0.06, 900, 'lowpass', 200);
 }
-function callTruck(p) {
+function callTruck(p) { vo('truck');
   const free = fires.filter(f => !trucks.some(t => t.f === f && t.phase !== 'leave'));
   if (!free.length) return;
   if (trucks.filter(t => t.phase !== 'leave').length >= 5) { if (T - busyT > 6) { busyT = T; toast('🚒 All 5 fire trucks are busy!', '#ffb38a'); } return; }
@@ -1310,7 +1329,7 @@ function houseFire(i, b, wx, wy, f) {
 
 /* ---------------- Hand Heart = a 2x2 modern supertall (moves or removes houses to make room) ---------------- */
 const PIDX = {}; PLOTS.forEach((q, i) => { PIDX[q.gy * N + q.gx] = i; });
-function buildMega(p) {
+function buildMega(p) { vo('skyscraper');
   if (nuke) return -1; let best = null;
   for (const q of PLOTS) { if (q.gx % (BS + 1) > BS - 1 || q.gy % (BS + 1) > BS - 1) continue;   // the 2x2 must sit inside one block
     const cells = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([dx, dy]) => PIDX[(q.gy + dy) * N + q.gx + dx]); if (cells.some(c => c == null)) continue;
@@ -1329,7 +1348,7 @@ function buildMega(p) {
   dirty = true;
   return main;
 }
-function buildMansion(p) {   // Rosa: a mansion on 2 side-by-side plots, prefers spots without viewers' houses
+function buildMansion(p) { vo('mansion');   // Rosa: a mansion on 2 side-by-side plots, prefers spots without viewers' houses
   if (nuke) return -1; let best = null;
   for (const q of PLOTS) for (const [dx, dy] of [[1, 0], [0, 1]]) {
     if (dx && q.gx % (BS + 1) > BS - 1) continue; if (dy && q.gy % (BS + 1) > BS - 1) continue;
@@ -1660,7 +1679,7 @@ function houseBanner() {   // big, pulsing "COMMENT HOUSE" so new viewers see it
   ['🌦️ Type rain, snow, storm, wind,', 'fall, night or day to', 'change the weather'].forEach((t, k) => { X.strokeText(t, 28, 596 + k * 28); X.fillText(t, 28, 596 + k * 28); });
   X.restore();
   // every 30 seconds, a giant reminder pops up over the city for 4 seconds
-  if (T >= nextRemind) { remindT = T; nextRemind = T + rnd(480, 720); }   // big "COMMENT HOUSE" popup every 8–12 minutes
+  if (T >= nextRemind) { remindT = T; nextRemind = T + rnd(480, 720); if (T > 30) vo('remind'); }   // big "COMMENT HOUSE" popup every 8–12 minutes
   const cyc = T - remindT, a = cyc < 4 && !nuke ? clamp(Math.min(cyc / 0.35, (4 - cyc) / 0.35)) : 0;
   if (a > 0) {
     const bounce = 1 + 0.08 * Math.sin(cyc * 9) * (1 - cyc / 4);
@@ -1716,10 +1735,11 @@ function frame(now) {
   const el = now - last; if (el < 1000 / FPS - 2) return; last = now;
   const dt = Math.min(0.06, el / 1000); T += dt; fpsCount++; if (T - fpsT > 1) { fpsShown = fpsCount; fpsCount = 0; fpsT = T; }
   nightK += ((S.night ? 1 : 0) - nightK) * Math.min(1, dt * 1.5);
-  if (resetAt && T > resetAt) { resetAt = 0; wipeCity(); toast(`🏗️ Welcome to City #${S.town}! Comment HOUSE to move in`, YEL); chord([523, 659, 784, 1047]); say('Welcome to a brand new city! Comment house to move in.'); }
+  if (resetAt && T > resetAt) { resetAt = 0; wipeCity(); vo('newcity', true); toast(`🏗️ Welcome to City #${S.town}! Comment HOUSE to move in`, YEL); chord([523, 659, 784, 1047]); say('Welcome to a brand new city! Comment house to move in.'); }
   if (pendingNukes.length && !nuke && T > nukeCool && !resetAt) { const q = pendingNukes.shift(); startNuke(q.p, q.name); }
   else if (pendingHouses.length && !nuke && !resetAt) { const q = pendingHouses.shift(); if (houseOf(q) < 0) claimHouse(q); }
   else if (pendingMega.length && !nuke && !resetAt) { const q = pendingMega.shift(), i = buildMega(q); if (i >= 0) { focusOn(i, `🏙️ ${q.name}'s skyscraper`, 5); toast(`🏙️ @${q.name}'s skyscraper is up in the new city!`, '#9ad8ff'); chord([523, 659, 784, 1047], 0.3); } }
+  voTick();
   for (const p of people.values()) personTick(p, dt);
   for (const p of npcs) personTick(p, dt);
   trafficTick(dt);
