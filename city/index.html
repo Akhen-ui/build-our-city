@@ -189,7 +189,7 @@ function lofiStep(M, t, s) {
 }
 
 /* ---------------- voice (browser text-to-speech) ---------------- */
-const VOICE_ON = Q.get('voice') !== '0' && 'speechSynthesis' in window, VOICE_PICK = (Q.get('voicename') || '').toLowerCase(), RATE = Number(Q.get('rate') || 0.95), VOL = clamp(Number(Q.get('vol') || 0.45), 0, 1);   // voice loudness 0-1 (?vol=0.3 quieter)
+const VOICE_ON = Q.get('voice') === '1' && 'speechSynthesis' in window, VOICE_PICK = (Q.get('voicename') || '').toLowerCase(), RATE = Number(Q.get('rate') || 0.95), VOL = clamp(Number(Q.get('vol') || 0.45), 0, 1);   // voice loudness 0-1 (?vol=0.3 quieter)
 let voice = null, speakUntil = 0, lastGreet = -99, needClick = false;
 const vq = { say: [], house: [], follow: [], share: [], gift: [], greet: [] };
 function pickVoice() {
