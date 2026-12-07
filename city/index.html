@@ -628,7 +628,7 @@ function hostCommand(t) {
 }
 function onComment(u, text) {
   text = String(text || '');
-  if (HOSTS.includes(String(u.id).toLowerCase()) && /^\s*!/.test(text)) return hostCommand(text); const p = person(u), wantsHouse = /\b(h+o+u+s+e*s*|home)\b|🏠|🏡/i.test(text);   // also catches typos like housee, hous, hoouse
+  if (HOSTS.includes(String(u.id).toLowerCase()) && /^\s*!/.test(text)) return hostCommand(text); const p = person(u), wantsHouse = /\b(h+o+u+s+e*s*|home|hoise|huose|hosue|hause|houze|haus)\b|🏠|🏡/i.test(text);   // also catches typos like housee, hous, hoouse
   if (p.isNew) { p.isNew = false; if (VOICE_ON && !wantsHouse) vq.greet.push(sayName(p)); }
   lastCommenter = p.name; p.bubble = text.replace(/\s+/g, ' ').slice(0, 40); p.bubbleT = T; p.jump = T;
   if (wantsHouse) {
