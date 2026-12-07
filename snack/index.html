@@ -49,7 +49,7 @@ for (const b of S.blobs || []) blobs.set(b.id, Object.assign(makeBlob(b, b.m), {
 function save() { S.blobs = [...blobs.values()].map(b => ({ id: b.id, name: b.name, pic: b.pic, m: Math.round(b.m), x: Math.round(b.x), y: Math.round(b.y) })); try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) {} }
 setInterval(save, 8000);
 const FOOD_COLS = ['#ff6b8b', '#ffd34d', '#6bff9e', '#5ad8ff', '#b08bff', '#ff9a4d', '#ffffff'];
-function addFood(x, y) { if (food.length >= FOOD_MAX + 260) return; const [fx0, fy0] = x == null ? spot(8) : [clamp(x, AX + 8, AX + AW - 8), clamp(y, AY + 8, AY + AH - 8)]; food.push({ x: fx0, y: fy0, c: pick(FOOD_COLS), p: rnd(0, 6.28) }); }
+function addFood(x, y, force) { if (food.length >= FOOD_MAX + 260 && !force) return null; const [fx0, fy0] = x == null ? spot(8) : [clamp(x, AX + 8, AX + AW - 8), clamp(y, AY + 8, AY + AH - 8)]; const f = { x: fx0, y: fy0, c: pick(FOOD_COLS), p: rnd(0, 6.28) }; food.push(f); return f; }
 for (let i = 0; i < FOOD_MAX; i++) addFood();
 
 /* ---------------- sound ---------------- */
@@ -69,12 +69,12 @@ function blobOf(u) {
   if (u.pic && !b.pic) b.pic = u.pic; if (u.nick) b.name = String(u.nick).slice(0, 16);
   b.seen = T; return b;
 }
-const DIRS = [[/\b(left|l|a)\b|⬅️|👈/i, -1, 0], [/\b(right|r|d)\b|➡️|👉/i, 1, 0], [/\b(up|u|w)\b|⬆️|👆/i, 0, -1], [/\b(down|s)\b|⬇️|👇/i, 0, 1]];
+const DIRS = [[/\bleft\b|⬅️|👈/i, -1, 0, 'al'], [/\bright\b|➡️|👉/i, 1, 0, 'dr'], [/\bup\b|⬆️|👆/i, 0, -1, 'wu'], [/\bdown\b|⬇️|👇/i, 0, 1, 's']];
 function onComment(u, text) {
   if (HOSTS.includes(String(u.id).toLowerCase()) && /^\s*!/.test(text)) return host(text);
   const isNew = !blobs.has(u.id), b = blobOf(u);
   if (isNew) say(`👋 @${b.name} dropped in!`, b.col);
-  b.bubble = String(text).slice(0, 40); b.bubbleT = T;                 // their comment pops up above their blob
+  b.bubble = [...String(text)].slice(0, 40).join(''); b.bubbleT = T;                 // their comment pops up above their blob
   if (b.dead) return;
   if (!isNew && T - (b.chatT || -99) > 6) { b.chatT = T; b.m += 3; b.pulse = T; }   // chatting feeds your blob a little (once per 6 s)
   const tl = String(text).toLowerCase();
@@ -82,9 +82,11 @@ function onComment(u, text) {
     b.hunt = b.foe; b.huntUntil = T + 8; b.fastUntil = Math.max(b.fastUntil, T + 5); say(`😤 @${b.name} wants revenge on @${blobs.get(b.foe).name}!`, '#ff8a8a'); return; }
   for (const o of blobs.values()) {                                    // mention another viewer to chase them
     if (o === b || o.dead || o.name.length < 3) continue;
-    if (tl.includes(o.name.toLowerCase()) || tl.includes('@' + o.id.toLowerCase())) { b.hunt = o.id; b.huntUntil = T + 8; if (T - (b.huntSay || -99) > 15) { b.huntSay = T; say(`🎯 @${b.name} is chasing @${o.name}!`, b.col); } break; }
+    const nm = o.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), idm = o.id.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp('(^|[^a-z0-9_])@?(' + nm + '|' + idm + ')($|[^a-z0-9_])').test(tl)) { b.hunt = o.id; b.huntUntil = T + 8; if (T - (b.huntSay || -99) > 15) { b.huntSay = T; say(`🎯 @${b.name} is chasing @${o.name}!`, b.col); } break; }
   }
-  let dx = 0, dy = 0; for (const [re, x, y] of DIRS) if (re.test(text)) { dx += x; dy += y; }
+  let dx = 0, dy = 0; const one = tl.trim(), short = one.split(/\s+/).length <= 4;   // "i left" in a long sentence doesn't steer; a lone w/a/s/d does
+  for (const [re, x, y, keys] of DIRS) if ((short && re.test(text)) || (one.length === 1 && keys.includes(one))) { dx += x; dy += y; }
   if (dx || dy) { const l = Math.hypot(dx, dy); b.dir = [dx / l, dy / l]; b.dirUntil = T + 4; }
   if (/\b(dash|boost|go+|zoom)\b|💨/i.test(text) && T > b.dashCD) { b.dashUntil = T + 1.2; b.dashCD = T + 8; }
 }
@@ -101,7 +103,7 @@ const GIFTS = [                                                   // each gift h
   { keys: ['rosa'], go: (b) => { b.m = b.m * 1.5 + 20; say(`🌷 @${b.name} grew 1.5x bigger!`, '#ffb3c8'); } },               // [Grow 1.5x]
   { keys: ['doughnut', 'donut'], go: (b) => { b.magnetUntil = T + 20; say(`🧲 @${b.name} has a snack magnet!`, '#d6a8ff'); } },   // [Snack Magnet]
   { keys: ['breakthrough star', 'rising star'], go: (b) => { b.m += 400; b.shieldUntil = T + 6; say(`⭐ @${b.name} became a GIANT!`, '#ffe14a'); } },   // [Instant Giant]
-  { keys: ['hand heart'], go: (b) => { startMini('golden', `✨ @${b.name} sent golden snacks for everyone!`); for (let i = 0; i < 4; i++) { addFood(b.x + rnd(-120, 120), b.y + rnd(-120, 120)); food[food.length - 1].gold = 1; } } },   // [Golden Snacks]
+  { keys: ['hand heart'], go: (b) => { startMini('golden', `✨ @${b.name} sent golden snacks for everyone!`); for (let i = 0; i < 4; i++) addFood(b.x + rnd(-120, 120), b.y + rnd(-120, 120), true).gold = 1; } },   // [Golden Snacks]
   { keys: ['corgi'], go: (b) => blackHole(b) },                                                                                  // [Black Hole]
 ];
 function onGift(u, name, coins, count, gid) {
@@ -111,7 +113,7 @@ function onGift(u, name, coins, count, gid) {
   sfx.power(); fx.push({ k: 'ring', x: b.x, y: b.y, col: '#ffe14a', t: T });
 }
 function blackHole(by) {
-  const alive = [...blobs.values()].filter(q => !q.dead && q !== by); if (!alive.length) return;
+  const alive = [...blobs.values()].filter(q => !q.dead && q !== by); if (!alive.length) { by.m += 300; say(`🕳️ @${by.name}'s black hole found no one, so they grew instead!`, '#c9a8ff'); return; }
   const big = alive.reduce((a, q) => q.m > a.m ? q : a); hole = { x: big.x, y: big.y, t: T, victim: big.id, by: by.name };
   say(`🕳️ @${by.name} opened a black hole on @${big.name}!`, '#c9a8ff');
 }
@@ -134,14 +136,16 @@ const MINIS = ['rain', 'golden', 'bounty', 'speed'];
 function startMini(k, text) {
   mini = { k, t: T, end: T + (k === 'speed' ? 25 : 20) };
   if (k === 'rain') { for (let i = 0; i < 220; i++) addFood(); say(text || '🍬 SNACK RAIN!', '#ffe14a'); }
-  else if (k === 'golden') { for (let i = 0; i < 6; i++) { addFood(); food[food.length - 1].gold = 1; } say(text || '✨ Golden snacks! Worth 25 each!', '#ffd34d'); }
+  else if (k === 'golden') { for (let i = 0; i < 6; i++) addFood(null, null, true).gold = 1; say(text || '✨ Golden snacks! Worth 25 each!', '#ffd34d'); }
   else if (k === 'bounty') { const l = ranked(); if (l.length >= 2) { bounty = l[0].id; say(text || `💰 BOUNTY on @${l[0].name}! Eat them for +60!`, '#ffb36b'); } else mini = null; }
   else if (k === 'speed') say(text || '⚡ SPEED RUSH! Everyone is fast!', '#7af3ff');
   sfx.power();
 }
-function newRound() { mini = null; bounty = null; nextMini = T + 360; S.frenzySaid = 0;
-  winner = null; S.round++; S.roundStart = Date.now();
-  for (const b of blobs.values()) { Object.assign(b, { m: START_M, dead: 0, shieldUntil: T + 3, fastUntil: 0, magnetUntil: 0 }); [b.x, b.y] = spot(30); }
+function newRound() { mini = null; bounty = null; nextMini = T + 360; S.frenzySaid = 0; hole = null;
+  const since = winner ? winner.t : T; winner = null; S.round++; S.roundStart = Date.now();
+  for (const b of [...blobs.values()]) {                               // the arena is cleared: only people who comment again come back
+    if (b.seen < since) { blobs.delete(b.id); continue; }
+    Object.assign(b, { m: START_M, dead: 0, shieldUntil: T + 3, fastUntil: 0, magnetUntil: 0, hunt: null, foe: null, streak: 0, eats: 0 }); [b.x, b.y] = spot(30); }
   food.length = 0; for (let i = 0; i < FOOD_MAX; i++) addFood(); say(`🍬 Round ${S.round} starts! Comment to join`, '#ffe14a'); save();
 }
 
@@ -206,7 +210,7 @@ function drawFace(b, x, y, r) {
   const im = avatar(b.pic);
   X.save(); X.beginPath(); X.arc(x, y, r, 0, 7); X.closePath(); X.fillStyle = b.col; X.fill();
   if (im && im.complete && im.naturalWidth) { X.clip(); X.drawImage(im, x - r, y - r, r * 2, r * 2); }
-  else { X.fillStyle = 'rgba(0,0,0,0.35)'; X.font = `900 ${Math.round(r * 0.9)}px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle'; X.fillText(b.name[0].toUpperCase(), x, y + 2); }
+  else { X.fillStyle = 'rgba(0,0,0,0.35)'; X.font = `900 ${Math.round(r * 0.9)}px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle'; X.fillText(([...b.name][0] || '?').toUpperCase(), x, y + 2); }
   X.restore();
 }
 function drawBlobs(leader) {
