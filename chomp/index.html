@@ -173,7 +173,7 @@ function chompArrive() {
 /* ---------------- game flow ---------------- */
 function fillDots() {
   dots = new Uint8Array(M.N).fill(1); dots[M.start] = 0; eatenAt = new Float32Array(M.N).fill(-999);
-  const cs = M.corners.slice().sort(() => Math.random() - 0.5); dots[cs[0]] = 2; dots[cs[1]] = 2; dots[cs[2]] = 2;
+  for (const c of M.corners) dots[c] = 2;
   countDots(); dotsTotal = dotsLeft;
 }
 /* unlimited dots: spots eaten 40+ s ago grow a dot back; stops when under 10% are left so the level can be finished */
