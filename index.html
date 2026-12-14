@@ -36,8 +36,8 @@
   </div>
 
   <div class="card">
-    <h2>🐍 Feed the Snake</h2>
-    <p>A snake finds its own way through a maze. Comments, likes, follows and gifts drop apples; bomb gifts blow it in half. Reach the goal to unlock a bigger maze.</p>
+    <h2>🟢 Chomp Maze</h2>
+    <p>Chompy runs the maze eating every dot while monsters chase it. Comments make it faster, likes and Roses drop power pellets, follows and Finger Hearts give hearts, GG sends a monster, Doughnut is a Mega Chomp.</p>
     <div class="row"><code id="snake"></code><button data-copy="snake">Copy link</button><a class="btn alt" id="snakeDemo" target="_blank">Try demo</a></div>
   </div>
 
@@ -47,7 +47,7 @@
 </main>
 <script>
   const base = new URL('.', location.href).href;
-  const links = { city: base + 'city/', hall: base + 'hallway/', snake: base + 'snake/' };
+  const links = { city: base + 'city/', hall: base + 'hallway/', snake: base + 'chomp/' };
   for (const k in links) document.getElementById(k).textContent = links[k];
   document.getElementById('cityDemo').href = links.city + '?demo=1';
   document.getElementById('hallDemo').href = links.hall + '?demo=1';

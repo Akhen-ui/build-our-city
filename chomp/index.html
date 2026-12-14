@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chomp Maze</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #070b16; overflow: hidden; }
+  canvas { display: block; margin: 0 auto; height: 100vh; width: auto; max-width: 100vw; object-fit: contain; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+/* Chomp Maze: a TikTok LIVE game. Chompy runs the maze on its own, eating every dot while spiky monsters chase it.
+   Eat every dot = next level (bigger maze, more monsters). Caught = lose a heart. No hearts = game over, back to level 1.
+   Viewers help:  comment = Chompy runs faster · every 100 likes = power pellet · follow = extra heart · share = power pellet
+   Gifts (labels for TikTok's Viewer Wishes, max 20 chars):
+     Rose "Power Pellet" · GG "Send a Monster" · Finger Heart "Extra Life" · Doughnut "Mega Chomp"
+     Fire / Ice Cream Cone also send a monster. Any other gift = power pellet.
+   Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds.
+   Events come from TikFinity (ws://localhost:21213).
+   Options: ?host=a,b ?debug=1 ?demo=1 ?reset=1 ?sound=0 ?vol=0.6 ?speed=5 ?likes=100 ?maxsize=23 ?ws=url */
+const C = document.getElementById('c'), X = C.getContext('2d'), W = 1080, H = 1920;
+const Q = new URLSearchParams(location.search), DEBUG = Q.get('debug') === '1', DEMO = Q.get('demo') === '1';
+const WS_URL = Q.get('ws') || 'ws://localhost:21213/';
+const HOSTS = String(Q.get('host') || 'nowyouknowanimated,khen_mo').toLowerCase().split(',').map(s => s.trim().replace(/^@/, ''));
+const rnd = (a, b) => a + Math.random() * (b - a), pick = (a) => a[Math.floor(Math.random() * a.length)], clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const hash = (s) => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+const SOUND = Q.get('sound') !== '0', VOL = clamp(Number(Q.get('vol') || 0.6), 0, 1);
+const BASE_SPEED = clamp(Number(Q.get('speed') || 5), 1, 15), LIKES_PER = Math.max(1, Number(Q.get('likes') || 100));
+const MAXN = Math.max(9, Math.min(31, (Number(Q.get('maxsize') || 23) | 1)));
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const MX = 70, MY = 515, MS = 940, START_LIVES = 3, MAX_LIVES = 9, POWER_S = 7;
+const sizeOf = (lv) => Math.min(MAXN, 11 + 2 * (lv - 1));
+const monCount = (lv) => Math.min(6, lv + 1);
+const monSpeed = (lv) => Math.min(5.5, 4.3 + 0.2 * (lv - 1));
+let T = 0;
+
+/* each level gets its own neon look */
+const THEMES = [
+  { bg: '#060d1c', floor: '#0d2445', floor2: '#0c2140', wall: '#2a7dff', edge: '#a8d0ff' },
+  { bg: '#06140b', floor: '#0e2916', floor2: '#0d2614', wall: '#2fc25a', edge: '#b4f7c4' },
+  { bg: '#16061a', floor: '#2a0f2a', floor2: '#270d27', wall: '#ff4fb0', edge: '#ffc6e6' },
+  { bg: '#171006', floor: '#2b1d0b', floor2: '#281b0a', wall: '#ffa31a', edge: '#ffe0a8' },
+  { bg: '#05141b', floor: '#0b2632', floor2: '#0a232e', wall: '#2fd4f0', edge: '#d6f8ff' },
+  { bg: '#0b0620', floor: '#180d36', floor2: '#160c32', wall: '#a066ff', edge: '#e2d0ff' },
+  { bg: '#160505', floor: '#2c0b07', floor2: '#290a06', wall: '#ff5a2a', edge: '#ffc3a8' },
+];
+const MON_COLS = ['#ff4d6d', '#ff9f1c', '#c77dff', '#ff70a6', '#ffd60a', '#ff6b35', '#e056fd', '#f15bb5'];
+const theme = () => THEMES[(S.level - 1) % THEMES.length];
+
+/* ---------------- state ---------------- */
+const SAVE = 'nyk-chomp-maze-v1';
+let S = { level: 1, seed: (Math.random() * 1e9) | 0, lives: START_LIVES, best: 1, help: {}, followed: [], likeAcc: 0, dots: '' };
+try { if (Q.get('reset') === '1') localStorage.removeItem(SAVE); const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.level) S = Object.assign(S, s); } catch (e) {}
+let M = null, dots = null, dotsLeft = 0, dotsTotal = 0, P = null, mons = [];
+let powerUntil = 0, boostUntil = 0, readyUntil = 0, levelUp = null, gameOver = null, flash = 0, shake = 0, popup = null, nextPopup = rnd(480, 600), helpSay = 0;
+const fx = [], floats = [], toasts = [], seenUser = new Set(), lastShare = new Map(), imgs = new Map();
+function avatar(url) { if (!url) return null; if (imgs.has(url)) return imgs.get(url); const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = url; imgs.set(url, im); return im; }
+
+/* ---------------- maze ---------------- */
+function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const DIRS = [[0, -1, 1, 4], [1, 0, 2, 8], [0, 1, 4, 1], [-1, 0, 8, 2]];
+function makeMaze(seed, level) {
+  const n = sizeOf(level), r = mulberry(seed), open = new Uint8Array(n * n), seen = new Uint8Array(n * n);
+  const st = [(r() * n | 0) + (r() * n | 0) * n]; seen[st[0]] = 1;
+  while (st.length) {
+    const c = st[st.length - 1], x = c % n, y = c / n | 0, opts = [];
+    for (const d of DIRS) { const nx = x + d[0], ny = y + d[1]; if (nx >= 0 && ny >= 0 && nx < n && ny < n && !seen[nx + ny * n]) opts.push(d); }
+    if (!opts.length) { st.pop(); continue; }
+    const d = opts[r() * opts.length | 0], nc = x + d[0] + (y + d[1]) * n; open[c] |= d[2]; open[nc] |= d[3]; seen[nc] = 1; st.push(nc);
+  }
+  /* many extra openings: loops give Chompy escape routes, like an arcade maze */
+  for (let i = 0, k = Math.round(n * n * 0.22); i < k; i++) {
+    const x = r() * n | 0, y = r() * n | 0, d = DIRS[r() * 4 | 0], nx = x + d[0], ny = y + d[1];
+    if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue; open[x + y * n] |= d[2]; open[nx + ny * n] |= d[3];
+  }
+  /* no dead ends: every cell gets at least 2 exits */
+  for (let c = 0; c < n * n; c++) {
+    let exits = 0; for (const d of DIRS) if (open[c] & d[2]) exits++;
+    if (exits >= 2) continue; const x = c % n, y = c / n | 0;
+    for (const d of DIRS) { const nx = x + d[0], ny = y + d[1]; if (nx < 0 || ny < 0 || nx >= n || ny >= n || (open[c] & d[2])) continue; open[c] |= d[2]; open[nx + ny * n] |= d[3]; break; }
+  }
+  const th = theme(), mk = () => { const c = document.createElement('canvas'); c.width = MS; c.height = MS; return c; };
+  const img = mk(), g = img.getContext('2d'), wt = Math.max(5, MS / n * 0.16), pad = wt / 2 + 6, cs = (MS - pad * 2) / n;
+  g.fillStyle = th.floor; g.fillRect(0, 0, MS, MS); g.fillStyle = th.floor2;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if ((x + y) % 2) g.fillRect(pad + x * cs, pad + y * cs, cs, cs);
+  const segs = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const o = open[x + y * n];
+    if (!(o & 1)) segs.push([x, y, x + 1, y]); if (!(o & 8)) segs.push([x, y, x, y + 1]);
+    if (x === n - 1 && !(o & 2)) segs.push([x + 1, y, x + 1, y + 1]); if (y === n - 1 && !(o & 4)) segs.push([x, y + 1, x + 1, y + 1]);
+  }
+  const path = () => { g.beginPath(); for (const s of segs) { g.moveTo(pad + s[0] * cs, pad + s[1] * cs); g.lineTo(pad + s[2] * cs, pad + s[3] * cs); } };
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.save(); g.shadowColor = th.wall; g.shadowBlur = wt * 2.2; g.strokeStyle = th.wall; g.lineWidth = wt; path(); g.stroke(); g.restore();
+  g.strokeStyle = th.wall; g.lineWidth = wt; path(); g.stroke();
+  g.strokeStyle = th.edge; g.lineWidth = Math.max(1.5, wt * 0.3); path(); g.stroke();
+  const ctr = new Float32Array(n * n * 2);
+  for (let i = 0; i < n * n; i++) { ctr[i * 2] = MX + pad + ((i % n) + 0.5) * cs; ctr[i * 2 + 1] = MY + pad + ((i / n | 0) + 0.5) * cs; }
+  const nb = []; for (let c = 0; c < n * n; c++) { const out = [], x = c % n, y = c / n | 0; for (const d of DIRS) if (open[c] & d[2]) out.push(x + d[0] + (y + d[1]) * n); nb.push(out); }
+  return { n, open, cs, img, ctr, nb, corners: [0, n - 1, n * (n - 1), n * n - 1], start: (n >> 1) + (n >> 1) * n };
+}
+const ctr = (c) => [M.ctr[c * 2], M.ctr[c * 2 + 1]];
+const nbs = (c) => M.nb[c];
+const cdist = (a, b) => Math.abs(a % M.n - b % M.n) + Math.abs((a / M.n | 0) - (b / M.n | 0));
+/* first step on the shortest path to the nearest cell matching goal(); blocked cells are avoided */
+function bfs(src, goal, block, maxD = 1e9) {
+  const N = M.n * M.n, prev = new Int32Array(N).fill(-1), dist = new Int16Array(N), q = new Int32Array(N); let h = 0, t = 0; q[t++] = src; prev[src] = src;
+  while (h < t) {
+    const c = q[h++];
+    if (c !== src && goal(c)) { let s = c; while (prev[s] !== src) s = prev[s]; return s; }
+    if (dist[c] >= maxD) continue;
+    for (const nb of nbs(c)) if (prev[nb] < 0 && !(block && block[nb])) { prev[nb] = c; dist[nb] = dist[c] + 1; q[t++] = nb; }
+  }
+  return -1;
+}
+function distFrom(sources) {
+  const N = M.n * M.n, d = new Int16Array(N).fill(999), q = new Int32Array(N); let h = 0, t = 0;
+  for (const s of sources) if (d[s] > 0) { d[s] = 0; q[t++] = s; }
+  while (h < t) { const c = q[h++]; for (const nb of nbs(c)) if (d[nb] > d[c] + 1) { d[nb] = d[c] + 1; q[t++] = nb; } }
+  return d;
+}
+
+/* ---------------- movers (Chompy and monsters walk cell to cell) ---------------- */
+const mover = (c) => ({ c, next: c, p: 0, prev: -1 });
+function pos(e) { const [ax, ay] = ctr(e.c), [bx, by] = ctr(e.next); return [ax + (bx - ax) * e.p, ay + (by - ay) * e.p]; }
+function advance(e, sp, dt, arrive, choose) {
+  e.p += sp * dt; let g = 0;
+  while (e.p >= 1 && g++ < 20) { e.p -= 1; e.prev = e.c; e.c = e.next; if (arrive) arrive(e); if (levelUp || !P.alive) { e.p = 0; e.next = e.c; return; } e.next = choose(e); if (e.next === e.c) { e.p = 0; break; } }
+}
+const active = (m) => T >= m.goneUntil;
+function newMonster(name, by) {
+  const corner = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[mons.length % 2];
+  const m = Object.assign(mover(corner), { col: name ? MON_COLS[hash(name) % MON_COLS.length] : MON_COLS[mons.length % MON_COLS.length], name: name || '', smart: name ? 0.9 : rnd(0.6, 0.75) + Math.min(0.2, S.level * 0.03), scared: false, goneUntil: 0, born: T, wob: rnd(0, 6) });
+  m.next = monChoose(m); return m;
+}
+function monChoose(m) {
+  const all = nbs(m.c), cand = all.filter(c => c !== m.prev), opts = cand.length ? cand : all;
+  if (m.scared) { let best = opts[0], bd = -1; for (const c of opts) { const d = cdist(c, P.c) + Math.random() * 1.5; if (d > bd) { bd = d; best = c; } } return best; }
+  if (P.alive && Math.random() < m.smart) { const s = bfs(m.c, c => c === P.c); if (s >= 0 && opts.includes(s)) return s; }
+  return pick(opts);
+}
+function chompChoose() {
+  const h = P.c, safe = T < P.inv;
+  const threats = mons.filter(m => active(m) && !m.scared), block = new Uint8Array(M.n * M.n);
+  if (!safe) for (const m of threats) for (const c of [m.c, m.next]) { block[c] = 1; for (const nb of nbs(c)) block[nb] = 1; }
+  block[h] = 0;
+  /* powered up: go after blue monsters that are close */
+  if (T < powerUntil) { const s = bfs(h, c => mons.some(m => active(m) && m.scared && (m.c === c || m.next === c)), null, 9); if (s >= 0) return s; }
+  const s = bfs(h, c => dots[c] > 0, block); if (s >= 0) return s;
+  /* nothing safe to eat: run to the cell farthest from every monster */
+  if (!threats.length) return pick(nbs(h));
+  const d = distFrom(threats.map(m => m.c)); let best = nbs(h)[0], bd = -1;
+  for (const c of nbs(h)) { const v = d[c] + Math.random() * 0.5; if (v > bd) { bd = v; best = c; } }
+  return best;
+}
+function chompArrive() {
+  const c = P.c, v = dots[c]; if (!v) return; dots[c] = 0; const [x, y] = ctr(c);
+  if (v === 1) { dotsLeft--; sfx.dot(); if (Math.random() < 0.35) fx.push({ k: 'p', x, y, vx: rnd(-80, 80), vy: rnd(-120, 0), life: 0.4, t: T, col: '#fff2c8', r: 3 }); }
+  else { startPower(); fx.push({ k: 'ring', x, y, t: T, r: 160, col: '#7fe8ff' }); }
+  if (dotsLeft <= 0 && !levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); }
+}
+
+/* ---------------- game flow ---------------- */
+function fillDots() {
+  const n = M.n; dots = new Uint8Array(n * n).fill(1); dots[M.start] = 0;
+  const cs = M.corners.slice().sort(() => Math.random() - 0.5); dots[cs[0]] = 2; dots[cs[1]] = 2;
+  countDots(); dotsTotal = dotsLeft;
+}
+function countDots() { dotsLeft = 0; for (let i = 0; i < dots.length; i++) if (dots[i] === 1) dotsLeft++; }
+function spawnPlayers() {
+  P = Object.assign(mover(M.start), { alive: true, inv: T + 2.5, dir: [1, 0], deadT: 0, megaT: -9 });
+  const named = mons.filter(m => m.name).map(m => m.name); mons = [];
+  for (let i = 0; i < monCount(S.level); i++) mons.push(newMonster());
+  for (const nm of named) mons.push(newMonster(nm));
+  readyUntil = T + 2; powerUntil = 0; P.next = chompChoose();
+}
+function startLevel(lv) {
+  S.level = lv; S.seed = (Math.random() * 1e9) | 0; S.best = Math.max(S.best || 1, lv);
+  M = makeMaze(S.seed, lv); fillDots(); mons = []; spawnPlayers(); save();
+}
+function startPower(by) {
+  powerUntil = Math.min(T + 20, Math.max(powerUntil, T) + POWER_S); sfx.power();
+  for (const m of mons) if (active(m) && !m.scared) { m.scared = true; const t = m.c; m.c = m.next; m.next = t; m.p = 1 - m.p; m.prev = -1; }
+}
+function caught() {
+  P.alive = false; P.deadT = T; S.lives--; shake = 16; sfx.caught();
+  const [x, y] = pos(P); for (let i = 0; i < 30; i++) fx.push({ k: 'p', x, y, vx: rnd(-300, 300), vy: rnd(-380, 80), life: rnd(0.5, 1), t: T, col: pick(['#b6f03c', '#7bc91e', '#ffffff']), r: rnd(4, 8) });
+  say(S.lives > 0 ? `😵 Caught! ${S.lives} ${S.lives === 1 ? 'heart' : 'hearts'} left` : '💀 No hearts left!', '#ff9a9a');
+}
+function eatMonster(m) {
+  const [x, y] = pos(m); m.goneUntil = T + 5; m.gone = true; m.scared = false; sfx.eatMon();
+  for (let i = 0; i < 26; i++) fx.push({ k: 'p', x, y, vx: rnd(-280, 280), vy: rnd(-320, 60), life: rnd(0.5, 1), t: T, col: m.col, r: rnd(4, 8) });
+  floats.push({ x, y, t: T, text: m.name ? `@${m.name}'s monster eaten!` : 'CHOMP!', col: '#7fe8ff' });
+}
+function mega(by) {
+  P.megaT = T; const [px, py] = [P.c % M.n, P.c / M.n | 0]; let n = 0;
+  for (let c = 0; c < dots.length; c++) if (dots[c] === 1 && Math.hypot(c % M.n - px, (c / M.n | 0) - py) <= 3.3) { dots[c] = 0; n++; const [x, y] = ctr(c); fx.push({ k: 'p', x, y, vx: rnd(-200, 200), vy: rnd(-260, 0), life: 0.7, t: T, col: '#ffd34d', r: 4 }); }
+  dotsLeft -= n; const [x, y] = pos(P); fx.push({ k: 'ring', x, y, t: T, r: M.cs * 4, col: '#ffd34d' }); shake = 14; startPower();
+  say(`🍩 @${by}: MEGA CHOMP! ${n} dots gone`, '#ffe08a');
+  if (dotsLeft <= 0 && !levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); }
+}
+function addPellet() {
+  const far = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && c !== P.c && cdist(c, P.c) >= 4) far.push(c);
+  const pool = far.length ? far : [...dots.keys()].filter(c => dots[c] === 1 && cdist(c, P.c) >= 3);
+  if (!pool.length) return startPower(); const c = pick(pool); if (dots[c] === 1) dotsLeft--; dots[c] = 2;
+  const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 90, col: '#7fe8ff' });
+}
+
+/* ---------------- fx ---------------- */
+function say(text, col = '#ffffff') { toasts.push({ text, col, t: T }); if (toasts.length > 3) toasts.shift(); }
+function confetti(n) { for (let i = 0; i < n; i++) fx.push({ k: 'c', x: rnd(MX, MX + MS), y: rnd(MY - 300, MY), vx: rnd(-60, 60), vy: rnd(200, 420), life: rnd(2.5, 4), t: T, col: pick(['#ff5c8a', '#ffe14a', '#b6f03c', '#7fe8ff', '#c77dff', '#ffffff']), r: rnd(5, 10), a: rnd(0, 6) }); }
+
+/* ---------------- sound ---------------- */
+let AC = null; const ac = () => { if (!SOUND) return null; try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} return AC; };
+function tone(f, d = 0.12, type = 'sine', v = 0.05, slide = 0, delay = 0) { const a = ac(); if (!a) return; const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + delay; o.type = type; o.frequency.setValueAtTime(f, t); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, f + slide), t + d); g.gain.setValueAtTime(v * VOL, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + d + 0.02); }
+let dotT = 0;
+const sfx = {
+  dot: () => { if (T - dotT < 0.09) return; dotT = T; tone(rnd(700, 820), 0.05, 'triangle', 0.025); },
+  power: () => tone(300, 0.5, 'sawtooth', 0.03, 600),
+  eatMon: () => [660, 880, 1320].forEach((f, i) => tone(f, 0.1, 'square', 0.03, 0, i * 0.05)),
+  caught: () => tone(600, 1.1, 'triangle', 0.06, -480),
+  life: () => [784, 1047].forEach((f, i) => tone(f, 0.16, 'triangle', 0.05, 0, i * 0.08)),
+  monster: () => tone(160, 0.45, 'sawtooth', 0.04, -60),
+  level: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.28, 'triangle', 0.06, 0, i * 0.11)),
+  over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, 0.35, 'triangle', 0.06, 0, i * 0.22)),
+};
+window.addEventListener('pointerdown', ac);
+
+/* ---------------- viewers ---------------- */
+const nm = (u) => String(u.nick || u.id).slice(0, 16);
+function credit(u, n) { if (!u || !u.id || u.id === 'Host') return; const f = S.help[u.id] || (S.help[u.id] = { name: '', pic: '', n: 0 }); f.name = String(u.nick || u.id).slice(0, 14); if (u.pic) f.pic = u.pic; f.n += n; }
+function onComment(u, text) {
+  if (HOSTS.includes(String(u.id).toLowerCase()) && /^\s*!/.test(text)) return host(text);
+  boostUntil = Math.min(T + 10, Math.max(boostUntil, T) + 2); credit(u, 1);
+  if (P && P.alive) { const [x, y] = pos(P); if (floats.filter(f => f.boost).length < 4) floats.push({ x: x + rnd(-30, 30), y: y - 30, t: T, text: '⚡' + nm(u), col: '#ffe14a', boost: 1 }); }
+  if (!seenUser.has(u.id)) { seenUser.add(u.id); say(`⚡ @${nm(u)} is helping Chompy run!`, '#fff2a8'); }
+}
+function onLike(u, n) {
+  S.likeAcc = (S.likeAcc || 0) + n;
+  while (S.likeAcc >= LIKES_PER) { S.likeAcc -= LIKES_PER; addPellet(); credit(u, 3); say(`❤️ ${LIKES_PER} likes: power pellet!`, '#ffc2d4'); }
+}
+function addLife(u, n, why) { const before = S.lives; S.lives = Math.min(MAX_LIVES, S.lives + n); sfx.life(); say(`${why} @${nm(u)}: ${S.lives > before ? '+' + (S.lives - before) + ' ❤️' : 'hearts full!'}`, '#ffb3c8'); }
+function onFollow(u) { if (S.followed.includes(u.id)) return; S.followed.push(u.id); if (S.followed.length > 3000) S.followed.splice(0, 500); credit(u, 10); addLife(u, 1, '➕'); }
+function onShare(u) { const l = lastShare.get(u.id); if (l != null && T - l < 60) return; lastShare.set(u.id, T); credit(u, 5); addPellet(); say(`🔁 @${nm(u)} shared: power pellet!`, '#c8f0ff'); }
+function sendMonsters(u, c) {
+  let k = 0; for (let i = 0; i < Math.min(c, 4) && mons.length < 12; i++, k++) { const m = newMonster(nm(u)); mons.push(m); const [x, y] = pos(m); fx.push({ k: 'ring', x, y, t: T, r: 120, col: m.col }); }
+  sfx.monster(); say(`👾 @${nm(u)} sent ${k > 1 ? k + ' monsters' : 'a monster'}!`, '#ffb36b');
+}
+const GIFTS = [
+  { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); for (let i = 0; i < Math.min(c, 5); i++) addPellet(); say(`🌹 @${nm(u)} dropped a power pellet!`, '#9ff0ff'); } },
+  { re: /^gg$|^fire$|flame heart|^flame$|ice cream/, go: (u, c) => sendMonsters(u, c) },
+  { re: /finger heart/, go: (u, c) => { credit(u, 25 * c); addLife(u, c, '💗'); } },
+  { re: /doughnut|donut/, go: (u, c) => { credit(u, 150 * c); mega(nm(u)); } },
+];
+function onGift(u, name, coins, count, gid) {
+  const n = String(name || '').trim().toLowerCase(); let g = GIFTS.find(G => G.re.test(n));
+  if (!g && Number(gid) === 5655) g = GIFTS[0];
+  if (!g && (!n || n === 'gift') && coins <= 1) g = GIFTS[1];
+  if (!g) g = GIFTS[0];
+  g.go(u, Math.max(1, count));
+}
+
+/* ---------------- host commands ---------------- */
+const HU = { id: 'Host', nick: 'Host' };
+function host(text) {
+  const p = text.trim().toLowerCase().replace(/^!+/, '').split(/\s+/), c = p[0], a = Number(p[1]);
+  const gift = { rose: 'Rose', gg: 'GG', fire: 'Fire', icecream: 'Ice Cream Cone', finger: 'Finger Heart', doughnut: 'Doughnut', donut: 'Doughnut' }[c];
+  if (gift) return onGift(HU, gift, 1, a > 0 ? Math.min(a, 10) : 1);
+  if (c === 'reset') { S.help = {}; S.lives = START_LIVES; gameOver = null; levelUp = null; startLevel(1); say('🔄 New game!'); }
+  else if (c === 'maze') { startLevel(S.level); say('🌀 New maze!'); }
+  else if (c === 'level') { if (!levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); } }
+  else if (c === 'power') addPellet();
+  else if (c === 'life') addLife(HU, 1, '❤️');
+  else if (c === 'monster') sendMonsters(HU, 1);
+  else if (c === 'mega') mega('Host');
+  else if (c === 'speed') boostUntil = T + 10;
+  else if (c === 'popup') showPopup();
+}
+function showPopup() { popup = { t: T }; nextPopup = T + rnd(480, 720); }
+
+/* ---------------- save ---------------- */
+function save() {
+  S.dots = dots ? String.fromCharCode(...dots.map(v => 48 + v)) : '';
+  S.help = Object.fromEntries(Object.entries(S.help).sort((a, b) => b[1].n - a[1].n).slice(0, 40));
+  try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) {}
+}
+setInterval(save, 5000);
+M = makeMaze(S.seed, S.level);
+if (S.dots && S.dots.length === M.n * M.n) { dots = Uint8Array.from(S.dots, ch => ch.charCodeAt(0) - 48); countDots(); dotsTotal = M.n * M.n - 1; if (!dotsLeft) fillDots(); } else fillDots();
+if (S.lives <= 0) S.lives = START_LIVES;
+spawnPlayers();
+
+/* ---------------- update ---------------- */
+function tick(dt) {
+  if (shake > 0) shake = Math.max(0, shake - dt * 50); if (flash > 0) flash = Math.max(0, flash - dt * 1.6);
+  if (T > nextPopup) showPopup();
+  if (gameOver) { if (T - gameOver.t > 5) { gameOver = null; S.lives = START_LIVES; startLevel(1); say('🎮 New game! Help Chompy!', '#b6f03c'); } }
+  else if (levelUp) { if (T - levelUp.t > 3.6) { levelUp = null; startLevel(S.level + 1); say(`🎉 Level ${S.level}! Bigger maze, more monsters`, '#b6f03c'); } }
+  else if (!P.alive) { if (T - P.deadT > 1.6) { if (S.lives <= 0) { gameOver = { t: T, level: S.level }; sfx.over(); } else spawnPlayers(); } }
+  else if (T >= readyUntil) {
+    if (T >= powerUntil) for (const m of mons) m.scared = false;
+    for (const m of mons) {
+      if (!active(m)) continue;
+      if (m.gone) { m.gone = false; const cn = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[0]; Object.assign(m, mover(cn), { scared: false, born: T }); m.next = monChoose(m); }
+      advance(m, monSpeed(S.level) * (m.scared ? 0.55 : m.name ? 1.08 : 1), dt, null, monChoose);
+    }
+    const sp = BASE_SPEED * (T < boostUntil ? 1.45 : 1) * (T < powerUntil ? 1.1 : 1);
+    advance(P, sp, dt, chompArrive, chompChoose);
+    const [ax, ay] = ctr(P.c), [bx, by] = ctr(P.next); if (P.next !== P.c) { const l = Math.hypot(bx - ax, by - ay); P.dir = [(bx - ax) / l, (by - ay) / l]; }
+    if (P.alive && !levelUp) {
+      const [px, py] = pos(P);
+      for (const m of mons) { if (!active(m)) continue; const [mx, my] = pos(m); const d = Math.hypot(mx - px, my - py);
+        if (d < M.cs * 0.62) { if (m.scared) eatMonster(m); else if (T >= P.inv) { caught(); break; } }
+        else if (!m.scared && d < M.cs * 2.2 && T - helpSay > 12 && T >= P.inv) { helpSay = T; P.sayT = T; } }
+    }
+  }
+  for (let i = fx.length - 1; i >= 0; i--) { const p = fx[i]; if (T - p.t > (p.life || 0.8)) { fx.splice(i, 1); continue; } if (p.vx != null) { p.x += p.vx * dt; p.y += p.vy * dt; if (p.k === 'p') p.vy += 700 * dt; if (p.k === 'c') { p.vx *= 0.99; p.a += dt * 6; } } }
+  for (let i = floats.length - 1; i >= 0; i--) if (T - floats[i].t > 1.3) floats.splice(i, 1);
+  for (let i = toasts.length - 1; i >= 0; i--) if (T - toasts[i].t > 4.5) toasts.splice(i, 1);
+}
+
+/* ---------------- draw ---------------- */
+function rr(x, y, w, h, r) { X.beginPath(); X.moveTo(x + r, y); X.arcTo(x + w, y, x + w, y + h, r); X.arcTo(x + w, y + h, x, y + h, r); X.arcTo(x, y + h, x, y, r); X.arcTo(x, y, x + w, y, r); X.closePath(); }
+function fitText(t, max, size, weight = 800) { let s = size; X.font = `${weight} ${s}px ${FONT}`; while (X.measureText(t).width > max && s > 12) { s -= 1; X.font = `${weight} ${s}px ${FONT}`; } }
+function outlined(t, x, y, fill, stroke, lw) { X.lineJoin = 'round'; X.strokeStyle = stroke; X.lineWidth = lw; X.strokeText(t, x, y); X.fillStyle = fill; X.fillText(t, x, y); }
+function drawBG() { const th = theme(), g = X.createLinearGradient(0, 0, 0, H); g.addColorStop(0, th.bg); g.addColorStop(0.5, th.floor); g.addColorStop(1, th.bg); X.fillStyle = g; X.fillRect(-60, -60, W + 120, H + 120); }
+const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = 🔵 power pellet`, 'Follow = ❤️ extra heart', 'Eat every dot = next level', `Best: Level ${S.best || 1}`];
+function drawHUD() {
+  const th = theme(); X.textAlign = 'center'; X.textBaseline = 'middle';
+  X.font = `900 70px ${FONT}`; outlined('CHOMP MAZE', W / 2, 200, '#b6f03c', '#1d3a05', 14);
+  const hs = HINTS(), hi = Math.floor(T / 6) % hs.length; X.font = `800 30px ${FONT}`; X.globalAlpha = clamp(Math.min(T % 6, 6 - T % 6) * 3); outlined(hs[hi], W / 2, 252, '#ffffff', 'rgba(0,0,0,0.6)', 6); X.globalAlpha = 1;
+  const bx = 70, by = 278, bw = 940, bh = 52, pr = clamp(1 - dotsLeft / Math.max(1, dotsTotal));
+  rr(bx, by, bw, bh, 26); X.fillStyle = 'rgba(0,0,0,0.55)'; X.fill();
+  if (pr > 0) { rr(bx + 4, by + 4, Math.max(44, (bw - 8) * pr), bh - 8, 22); const g = X.createLinearGradient(bx, 0, bx + bw, 0); g.addColorStop(0, th.wall); g.addColorStop(1, th.edge); X.fillStyle = g; X.fill(); }
+  X.font = `900 30px ${FONT}`; X.textAlign = 'left'; outlined(`LEVEL ${S.level}`, bx + 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
+  X.textAlign = 'center'; outlined(`${dotsLeft} dots left`, W / 2, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
+  X.textAlign = 'right'; outlined(`❤️ ${S.lives}`, bx + bw - 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
+  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '🔵 Power'], ['➕ Follow', '❤️ Heart'], ['🔁 Share', '🔵 Power'],
+                 ['🌹 Rose', '🔵 Power'], ['GG', '👾 Monster'], ['💗 Finger Heart', '❤️ Heart'], ['🍩 Doughnut', '💥 Mega']];
+  const cw = 229, ch = 54, gx = 8, gy = 10;
+  chips.forEach((c, i) => {
+    const x = 70 + (i % 4) * (cw + gx), y = 352 + Math.floor(i / 4) * (ch + gy), gift = i >= 4; rr(x, y, cw, ch, 12);
+    X.fillStyle = gift ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.4)'; X.fill(); X.strokeStyle = gift ? 'rgba(255,225,74,0.55)' : 'rgba(255,255,255,0.14)'; X.lineWidth = gift ? 3 : 2; X.stroke();
+    const t = `${c[0]} = ${c[1]}`; X.textAlign = 'center'; fitText(t, cw - 16, 27); X.fillStyle = '#fff'; X.fillText(t, x + cw / 2, y + ch / 2 + 1);
+  });
+}
+function drawMaze() {
+  const th = theme(); X.save(); X.shadowColor = th.wall; X.shadowBlur = 40; rr(MX - 10, MY - 10, MS + 20, MS + 20, 22); X.fillStyle = th.bg; X.fill(); X.restore();
+  X.save(); rr(MX, MY, MS, MS, 14); X.clip(); X.drawImage(M.img, MX, MY); X.restore();
+  rr(MX - 10, MY - 10, MS + 20, MS + 20, 22); X.strokeStyle = th.wall; X.lineWidth = 4; X.stroke();
+}
+function drawDots() {
+  const r = Math.max(3, M.cs * 0.09), pr = M.cs * 0.24, k = (Math.sin(T * 6) + 1) / 2;
+  X.fillStyle = '#ffeec8';
+  for (let c = 0; c < dots.length; c++) if (dots[c] === 1) { const [x, y] = ctr(c); X.beginPath(); X.arc(x, y, r, 0, 7); X.fill(); }
+  for (let c = 0; c < dots.length; c++) if (dots[c] === 2) {
+    const [x, y] = ctr(c), g = X.createRadialGradient(x, y, 0, x, y, pr * 1.9); g.addColorStop(0, 'rgba(127,232,255,0.6)'); g.addColorStop(1, 'rgba(127,232,255,0)');
+    X.fillStyle = g; X.beginPath(); X.arc(x, y, pr * 1.9, 0, 7); X.fill(); X.fillStyle = '#dff9ff'; X.beginPath(); X.arc(x, y, pr * (0.8 + k * 0.25), 0, 7); X.fill();
+    X.fillStyle = '#4fd6ff'; X.beginPath(); X.arc(x, y, pr * (0.55 + k * 0.15), 0, 7); X.fill(); X.fillStyle = '#ffeec8';
+  }
+}
+function drawChompy() {
+  if (!P) return; let [x, y] = pos(P); const [dx, dy] = P.dir, base = M.cs * 0.42;
+  let R = base * (T - P.megaT < 0.8 ? 1 + Math.sin((T - P.megaT) / 0.8 * Math.PI) * 0.6 : 1), rot = 0, alpha = 1;
+  if (!P.alive) { const k = clamp((T - P.deadT) / 1.4); R *= 1 - k; rot = k * 10; if (k >= 1) return; }
+  else if (T < P.inv && !levelUp) alpha = (Math.floor(T * 10) % 2) ? 0.35 : 1;
+  X.save(); X.globalAlpha = alpha; X.translate(x, y); X.rotate(rot + (P.alive ? dx * 0.18 : 0));
+  if (T < boostUntil && P.alive) { X.globalAlpha = alpha * 0.3; X.fillStyle = '#b6f03c'; X.beginPath(); X.arc(-dx * R * 0.7, -dy * R * 0.7, R * 0.85, 0, 7); X.fill(); X.beginPath(); X.arc(-dx * R * 1.3, -dy * R * 1.3, R * 0.6, 0, 7); X.fill(); X.globalAlpha = alpha; }
+  X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(0, R * 0.95, R * 0.85, R * 0.25, 0, 0, 7); X.fill();
+  X.fillStyle = '#4c8a0a'; for (const s of [-1, 1]) { X.beginPath(); X.ellipse(s * R * 0.45, R * 0.88, R * 0.26, R * 0.16, 0, 0, 7); X.fill(); }
+  const g = X.createRadialGradient(-R * 0.35, -R * 0.4, R * 0.1, 0, 0, R * 1.1); g.addColorStop(0, '#e4ff9a'); g.addColorStop(0.55, '#b6f03c'); g.addColorStop(1, '#6fae12');
+  X.fillStyle = '#2f5a06'; X.beginPath(); X.arc(0, 0, R + 3, 0, 7); X.fill(); X.fillStyle = g; X.beginPath(); X.arc(0, 0, R, 0, 7); X.fill();
+  X.fillStyle = '#5fc21e'; X.beginPath(); X.ellipse(R * 0.2, -R * 1.08, R * 0.32, R * 0.14, -0.6, 0, 7); X.fill(); X.strokeStyle = '#2f5a06'; X.lineWidth = 2; X.beginPath(); X.moveTo(0, -R * 0.95); X.lineTo(R * 0.08, -R * 1.15); X.stroke();
+  /* front-facing face: eyes look where Chompy is going, the mouth chomps open and shut */
+  const open = P.alive ? (Math.sin(T * 18) + 1) / 2 : 0.15;
+  X.fillStyle = '#4a0f1a'; X.beginPath(); X.ellipse(dx * R * 0.12, R * 0.34, R * 0.48, R * (0.08 + open * 0.3), 0, 0, 7); X.fill();
+  X.fillStyle = '#ff6f8f'; X.beginPath(); X.ellipse(dx * R * 0.12, R * (0.4 + open * 0.12), R * 0.26, R * (0.04 + open * 0.12), 0, 0, 7); X.fill();
+  X.fillStyle = '#fff'; for (const s2 of [-1, 1]) { const tx = dx * R * 0.12 + s2 * R * 0.16, ty = R * (0.3 - open * 0.27); X.beginPath(); X.moveTo(tx - R * 0.08, ty); X.lineTo(tx + R * 0.08, ty); X.lineTo(tx, ty + R * 0.13); X.fill(); }
+  for (const s2 of [-1, 1]) {
+    const ex = s2 * R * 0.36 + dx * R * 0.1, ey = -R * 0.2 + dy * R * 0.06, er = R * 0.26;
+    X.fillStyle = '#fff'; X.beginPath(); X.arc(ex, ey, er, 0, 7); X.fill(); X.fillStyle = '#111'; X.beginPath(); X.arc(ex + dx * er * 0.4, ey + dy * er * 0.4, er * 0.55, 0, 7); X.fill();
+    X.fillStyle = '#fff'; X.beginPath(); X.arc(ex + dx * er * 0.25 - er * 0.18, ey + dy * er * 0.25 - er * 0.2, er * 0.18, 0, 7); X.fill();
+  }
+  X.fillStyle = 'rgba(255,120,140,0.35)'; for (const s2 of [-1, 1]) { X.beginPath(); X.ellipse(s2 * R * 0.62, R * 0.12, R * 0.14, R * 0.08, 0, 0, 7); X.fill(); }
+  X.restore();
+  if (P.alive && P.sayT && T - P.sayT < 1.8 && !levelUp) {
+    const t = 'Help! Comment! ⚡'; X.font = `800 28px ${FONT}`; const w = X.measureText(t).width + 30, bx = clamp(x - w / 2, MX + 6, MX + MS - w - 6), byy = Math.max(MY + 8, y - R - 76);
+    rr(bx, byy, w, 50, 18); X.fillStyle = 'rgba(255,255,255,0.95)'; X.fill(); X.fillStyle = '#1a1a1a'; X.textAlign = 'center'; X.textBaseline = 'middle'; X.fillText(t, bx + w / 2, byy + 26);
+  }
+}
+function drawMonster(m) {
+  if (!active(m)) return; const [x, y] = pos(m), R0 = M.cs * 0.4, pop = clamp((T - m.born) / 0.3), R = R0 * (0.3 + 0.7 * pop);
+  const ending = m.scared && powerUntil - T < 2, blink = ending && Math.floor(T * 8) % 2;
+  const col = m.scared ? (blink ? '#ffffff' : '#4f8dff') : m.col, shiver = m.scared ? rnd(-1.5, 1.5) : 0;
+  X.save(); X.translate(x + shiver, y);
+  X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(0, R * 0.95, R * 0.8, R * 0.22, 0, 0, 7); X.fill();
+  const spikes = 9, rot = T * (m.scared ? 0.5 : 1.6) + m.wob;
+  X.fillStyle = col; X.strokeStyle = 'rgba(0,0,0,0.45)'; X.lineWidth = 3; X.beginPath();
+  for (let i = 0; i <= spikes * 2; i++) { const a = rot + i * Math.PI / spikes, rr2 = i % 2 ? R * 0.82 : R * 1.12; X.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2); }
+  X.closePath(); X.fill(); X.stroke();
+  X.fillStyle = 'rgba(255,255,255,0.22)'; X.beginPath(); X.arc(-R * 0.25, -R * 0.3, R * 0.35, 0, 7); X.fill();
+  const [cx, cy] = P ? pos(P) : [x, y + 1], l = Math.hypot(cx - x, cy - y) || 1, lx = (cx - x) / l, ly = (cy - y) / l;
+  for (const s of [-1, 1]) {
+    const ex = s * R * 0.32, ey = -R * 0.08, er = R * (m.scared ? 0.16 : 0.24);
+    X.fillStyle = '#fff'; X.beginPath(); X.arc(ex, ey, er, 0, 7); X.fill();
+    if (!m.scared) { X.fillStyle = '#1a0010'; X.beginPath(); X.arc(ex + lx * er * 0.4, ey + ly * er * 0.4, er * 0.55, 0, 7); X.fill();
+      X.strokeStyle = '#1a0010'; X.lineWidth = Math.max(2, R * 0.1); X.beginPath(); X.moveTo(ex - s * er * 1.1, ey - er * 1.5); X.lineTo(ex + s * er * 0.9, ey - er * 0.9); X.stroke(); }
+  }
+  X.strokeStyle = m.scared ? '#fff' : '#1a0010'; X.lineWidth = Math.max(2, R * 0.08); X.beginPath();
+  if (m.scared) { for (let i = 0; i <= 6; i++) X.lineTo(-R * 0.35 + i * R * 0.117, R * 0.35 + (i % 2 ? -R * 0.07 : R * 0.07)); }
+  else { X.moveTo(-R * 0.3, R * 0.38); X.quadraticCurveTo(0, R * 0.2, R * 0.3, R * 0.38); }
+  X.stroke(); X.restore();
+  if (m.name) { X.font = `800 ${Math.max(18, Math.min(24, M.cs * 0.4))}px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle'; outlined('@' + m.name, x, y - R - 16, '#ffd0a0', 'rgba(0,0,0,0.8)', 5); }
+}
+function drawFx() {
+  for (const p of fx) {
+    const age = T - p.t, life = p.life || 0.8, a = clamp(1 - age / life);
+    if (p.k === 'p') { X.globalAlpha = a; X.fillStyle = p.col; X.beginPath(); X.arc(p.x, p.y, p.r, 0, 7); X.fill(); }
+    else if (p.k === 'c') { X.globalAlpha = a; X.fillStyle = p.col; X.save(); X.translate(p.x, p.y); X.rotate(p.a); X.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); X.restore(); }
+    else if (p.k === 'ring') { X.globalAlpha = a; X.strokeStyle = p.col || '#fff'; X.lineWidth = 8 * a + 2; X.beginPath(); X.arc(p.x, p.y, p.r * (1 - a * a) + 8, 0, 7); X.stroke(); }
+  }
+  X.globalAlpha = 1; X.textAlign = 'center'; X.textBaseline = 'middle';
+  for (const f of floats) { const age = T - f.t; X.globalAlpha = clamp(1.5 - age * 1.2); X.font = `900 ${f.boost ? 22 : 30}px ${FONT}`; outlined(f.text, f.x, f.y - 20 - age * 60, f.col, 'rgba(0,0,0,0.8)', 6); }
+  X.globalAlpha = 1;
+}
+function drawToasts() {
+  X.textAlign = 'center'; X.textBaseline = 'middle';
+  toasts.forEach((t, i) => { const age = T - t.t, a = clamp(Math.min(age * 5, (4.5 - age) * 2)), y = MY + 40 + i * 60; X.globalAlpha = a; fitText(t.text, 860, 32);
+    const w = X.measureText(t.text).width + 44; rr(W / 2 - w / 2, y - 26, w, 52, 26); X.fillStyle = 'rgba(0,0,0,0.72)'; X.fill(); X.fillStyle = t.col; X.fillText(t.text, W / 2, y + 1); });
+  X.globalAlpha = 1;
+}
+function drawBadges() {
+  const b = []; if (T < powerUntil) b.push(['#7fe8ff', `🔵 POWER ${Math.ceil(powerUntil - T)}s`]); if (T < boostUntil) b.push(['#ffe14a', `⚡ FAST ${Math.ceil(boostUntil - T)}s`]);
+  const named = mons.filter(m => m.name && active(m)).length; if (named) b.push(['#ffb36b', `👾 x${named}`]);
+  X.textBaseline = 'middle'; X.textAlign = 'left'; let x = MX + 14;
+  for (const [col, t] of b) { X.font = `900 26px ${FONT}`; const w = X.measureText(t).width + 26; rr(x, MY + MS - 58, w, 44, 22); X.fillStyle = 'rgba(0,0,0,0.7)'; X.fill(); X.fillStyle = col; X.fillText(t, x + 13, MY + MS - 35); x += w + 10; }
+}
+function drawHelpers() {
+  const top = Object.values(S.help).sort((a, b) => b.n - a.n).slice(0, 3); if (!top.length) return;
+  X.textBaseline = 'middle'; const y = MY + MS + 50; X.textAlign = 'left';
+  const parts = top.map(f => ({ f, t: f.name })); let tw = 50; for (const p of parts) { X.font = `800 26px ${FONT}`; p.w = Math.min(230, X.measureText(p.t).width) + 52; tw += p.w + 14; }
+  let x = W / 2 - tw / 2; rr(x - 14, y - 30, tw + 28, 60, 30); X.fillStyle = 'rgba(0,0,0,0.55)'; X.fill();
+  X.font = `900 30px ${FONT}`; X.fillStyle = '#ffe14a'; X.fillText('🏆', x, y + 1); x += 50;
+  parts.forEach((p, i) => {
+    const im = avatar(p.f.pic); X.save(); X.beginPath(); X.arc(x + 20, y, 20, 0, 7); X.clip();
+    if (im && im.complete && im.naturalWidth) X.drawImage(im, x, y - 20, 40, 40); else { X.fillStyle = ['#ffd34d', '#c9d1d9', '#d08a4f'][i]; X.fillRect(x, y - 20, 40, 40); X.fillStyle = '#222'; X.font = `900 22px ${FONT}`; X.textAlign = 'center'; X.fillText(p.f.name[0] ? p.f.name[0].toUpperCase() : '?', x + 20, y + 1); X.textAlign = 'left'; }
+    X.restore(); X.font = `800 26px ${FONT}`; X.fillStyle = '#fff'; let t = p.t; while (X.measureText(t).width > 230 && t.length > 3) t = t.slice(0, -2); X.fillText(t, x + 48, y + 1); x += p.w + 14;
+  });
+}
+function big(lines, a, s = 1) {
+  X.globalAlpha = a * 0.55; X.fillStyle = '#000'; rr(MX, MY, MS, MS, 14); X.fill(); X.globalAlpha = a;
+  X.save(); X.translate(W / 2, MY + MS / 2 - 40); X.scale(s, s); X.textAlign = 'center'; X.textBaseline = 'middle';
+  X.font = `900 104px ${FONT}`; outlined(lines[0], 0, 0, lines[2] || '#ffe14a', 'rgba(0,0,0,0.8)', 16); X.font = `900 46px ${FONT}`; outlined(lines[1], 0, 100, '#ffffff', 'rgba(0,0,0,0.7)', 10); X.restore(); X.globalAlpha = 1;
+}
+function drawOverlays() {
+  if (levelUp) { const age = T - levelUp.t; big(['LEVEL CLEAR!', `Level ${S.level + 1}: bigger maze`], clamp(age * 3) * clamp((3.6 - age) * 3), 1 + Math.max(0, 0.4 - age) * 1.5); }
+  else if (gameOver) { const age = T - gameOver.t; big(['GAME OVER', `Reached level ${gameOver.level} · new game in ${Math.max(1, Math.ceil(5 - age))}`, '#ff6b8b'], clamp(age * 3) * clamp((5 - age) * 3)); }
+  else if (T < readyUntil && P && P.alive) { X.textAlign = 'center'; X.textBaseline = 'middle'; X.font = `900 76px ${FONT}`; const [x, y] = ctr(M.start); outlined(readyUntil - T > 0.6 ? 'READY?' : 'GO!', W / 2, y - M.cs * 1.3, '#ffe14a', 'rgba(0,0,0,0.85)', 12); }
+  if (popup) {
+    const age = T - popup.t; if (age > 6) popup = null; else {
+      const a = clamp(Math.min(age * 4, (6 - age) * 3)), s = 1 + Math.sin(T * 6) * 0.04; X.globalAlpha = a; X.save(); X.translate(W / 2, MY + MS / 2); X.scale(s, s);
+      rr(-400, -90, 800, 180, 40); X.fillStyle = 'rgba(0,0,0,0.8)'; X.fill(); X.strokeStyle = '#b6f03c'; X.lineWidth = 6; X.stroke();
+      X.textAlign = 'center'; X.textBaseline = 'middle'; X.font = `900 66px ${FONT}`; outlined('COMMENT ⚡', 0, -22, '#ffffff', '#2f5a06', 12); X.font = `800 34px ${FONT}`; X.fillStyle = '#b6f03c'; X.fillText('to help Chompy run!', 0, 50); X.restore(); X.globalAlpha = 1;
+    }
+  }
+  if (flash > 0) { X.globalAlpha = clamp(flash); X.fillStyle = '#fff6d8'; X.fillRect(-60, -60, W + 120, H + 120); X.globalAlpha = 1; }
+}
+
+/* ---------------- TikFinity ---------------- */
+function userOf(d) { const u = d.user || d, ud = u.userDetails || d.userDetails || {}, id = String(u.uniqueId || d.uniqueId || u.userId || d.userId || u.nickname || 'viewer');
+  const pics = ud.profilePictureUrls || u.profilePictureUrls || [], at = u.avatarThumb || {};
+  return { id, nick: u.nickname || d.nickname || id, pic: u.profilePictureUrl || d.profilePictureUrl || pics[pics.length - 1] || (at.urlList || at.url_list || [])[0] || '' }; }
+let lastGift = '', wsState = 'connecting', sock = null;
+function handle(msg) {
+  const ev = String(msg.event || msg.type || '').toLowerCase(), d = msg.data || msg;
+  if (ev === 'chat' || ev === 'comment') return onComment(userOf(d), String(d.comment || d.text || ''));
+  if (ev === 'like') return onLike(userOf(d), Number(d.likeCount || d.count || 1));
+  if (ev === 'follow') return onFollow(userOf(d));
+  if (ev === 'share') return onShare(userOf(d));
+  if (ev === 'social') { const s = String(d.displayType || d.label || ''); if (/follow/i.test(s)) return onFollow(userOf(d)); if (/share/i.test(s)) return onShare(userOf(d)); }
+  if (ev === 'gift') {
+    const gd = d.giftDetails || {}, gg = d.gift || {}, ext = d.extendedGiftInfo || {};
+    const type = Number(d.giftType ?? gd.giftType ?? gg.gift_type ?? ext.type ?? 0), end = d.repeatEnd ?? gg.repeat_end;
+    if (type === 1 && (end === false || end === 0)) return;
+    const n = Math.max(1, Number(d.repeatCount || gg.repeat_count || 1)), dia = Number(d.diamondCount || gd.diamondCount || gg.diamond_count || ext.diamond_count || 1);
+    const name = d.giftName || gd.giftName || gg.name || ext.name || String(d.describe || '').replace(/^sent\s+/i, '') || ''; lastGift = `${name || '?'} x${n}`;
+    return onGift(userOf(d), name, dia, n, d.giftId || gg.gift_id || gd.giftId || gd.id);
+  }
+}
+function connect() {
+  try { sock = new WebSocket(WS_URL); } catch (e) { wsState = 'error'; return setTimeout(connect, 3000); }
+  sock.onopen = () => { wsState = 'connected'; };
+  sock.onmessage = (e) => { try { const m = JSON.parse(e.data); if (Array.isArray(m)) m.forEach(handle); else handle(m); } catch (err) {} };
+  sock.onclose = () => { wsState = 'reconnecting'; setTimeout(connect, 2500); };
+  sock.onerror = () => { try { sock.close(); } catch (e) {} };
+}
+connect();
+
+/* ---------------- test keys + demo ---------------- */
+const NAMES = ['mika', 'jay', 'ellie', 'noodle', 'sam', 'pixel', 'ria', 'tom', 'zoe', 'leo', 'kai', 'luna', 'ben', 'ivy', 'max', 'nori', 'yuki', 'dani', 'rex', 'coco'];
+const fakeU = () => { const n = pick(NAMES) + pick(['', '_22', 'x', '99', '.gg', '07']); return { id: n, nick: n }; };
+const GIFT_KEYS = [['Rose', 1], ['GG', 1], ['Finger Heart', 5], ['Doughnut', 30], ['Fire', 1], ['Ice Cream Cone', 1]];
+window.addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); ac();
+  if ('123456'.includes(k)) { const g = GIFT_KEYS[+k - 1]; onGift(fakeU(), g[0], g[1], 1); }
+  else if (k === 'c') onComment(fakeU(), 'go go'); else if (k === 'j') for (let i = 0; i < 5; i++) onComment(fakeU(), 'run!');
+  else if (k === 'l') onLike(fakeU(), 50); else if (k === 'f') onFollow(fakeU()); else if (k === 's') onShare(fakeU());
+  else if (k === 'p') host('!power'); else if (k === 'm') host('!monster'); else if (k === 'u') host('!level'); else if (k === 'n') host('!maze'); else if (k === 'r') host('!reset'); else if (k === 'o') host('!popup'); });
+if (DEMO) setInterval(() => { const r = Math.random(); if (r < 0.6) onComment(fakeU(), 'go'); else if (r < 0.88) onLike(fakeU(), 25); else if (r < 0.96) onGift(fakeU(), pick(['Rose', 'Rose', 'GG', 'Finger Heart']), 1, 1); else onFollow(fakeU()); }, 1000);
+
+/* ---------------- loop ---------------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; T += dt;
+  tick(dt);
+  X.save(); if (shake > 0) X.translate(rnd(-shake, shake), rnd(-shake, shake));
+  drawBG(); drawHUD(); drawMaze(); drawDots(); for (const m of mons) drawMonster(m); drawChompy(); drawFx(); drawBadges(); drawToasts(); drawHelpers(); drawOverlays();
+  X.restore();
+  if (DEBUG) { X.textAlign = 'left'; X.textBaseline = 'alphabetic'; X.font = `700 22px ${FONT}`; X.fillStyle = wsState === 'connected' ? '#7aff9a' : '#ff8a8a'; X.fillText(`● ${wsState} · dots ${dotsLeft} · monsters ${mons.length} · hearts ${S.lives}${lastGift ? ' · last gift: ' + lastGift : ''}`, 30, H - 34); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
