@@ -13,12 +13,12 @@
 <canvas id="c" width="1080" height="1920"></canvas>
 <script>
 /* Chomp Maze: a TikTok LIVE game. Chompy runs the maze on its own, eating every dot while spiky monsters chase it.
-   Eat every dot = next level (bigger maze, more monsters). Caught = lose a heart. No hearts = game over, back to level 1.
+   Eat every dot = next level (bigger maze, more monsters). No hearts: caught = respawn at the start, frozen 3 s (💀 counts deaths).
    Dots never run out: eaten spots slowly grow dots back (it stops near the end so a level can still be cleared).
-   Viewers help:  comment = Chompy runs faster · every 100 likes = power pellet · follow = extra heart · share = power pellet
+   Viewers help:  comment = Chompy runs faster · every 100 likes = power pellet · follow = 10 s shield · share = power pellet
    Gifts make it harder (labels for TikTok's Viewer Wishes, max 20 chars):
      Rose "+25 Dots" · GG "3 Monsters" · Rosa "Refill the Maze" · Doughnut "10 Monsters"
-     Gift monsters carry the sender's name and leave after 60 s. Fire / Ice Cream Cone = like GG. Any other gift = power pellet.
+     Gift monsters carry the sender's name and stay until the level is cleared (they're meant to ruin the run). Host !calm removes them. Fire / Ice Cream Cone = like GG. Any other gift = power pellet.
    Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds.
    Events come from TikFinity (ws://localhost:21213).
    Options: ?host=a,b ?debug=1 ?demo=1 ?reset=1 ?sound=0 ?vol=0.6 ?speed=5 ?likes=100 ?maxsize=23 ?ws=url */
@@ -32,8 +32,9 @@ const SOUND = Q.get('sound') !== '0', VOL = clamp(Number(Q.get('vol') || 0.6), 0
 const BASE_SPEED = clamp(Number(Q.get('speed') || 5), 1, 15), LIKES_PER = Math.max(1, Number(Q.get('likes') || 100));
 const MAXN = Math.max(9, Math.min(31, (Number(Q.get('maxsize') || 23) | 1)));
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-const MX = 70, MY = 515, MS = 940, START_LIVES = 5, MAX_LIVES = 9, POWER_S = 7, MAX_MONS = 30, GIFT_MON_S = 60;
-const sizeOf = (lv) => Math.min(MAXN, 11 + 2 * (lv - 1));
+const MX = 40, MY = 495, MW = 1000, MH = 1170, POWER_S = 7, MAX_MONS = 40;
+/* columns x rows: taller than wide, like the phone screen */
+const sizeOf = (lv) => { const w = Math.min(MAXN, 15 + 2 * (lv - 1)); return [w, Math.round(w * MH / MW)]; };
 const monCount = (lv) => Math.min(6, lv + 1);
 const monSpeed = (lv) => Math.min(5.4, 4.0 + 0.2 * (lv - 1));
 let T = 0;
@@ -54,10 +55,10 @@ const ICONS = {}; for (const k of ['rose', 'gg', 'rosa', 'doughnut']) { ICONS[k]
 
 /* ---------------- state ---------------- */
 const SAVE = 'nyk-chomp-maze-v1';
-let S = { level: 1, seed: (Math.random() * 1e9) | 0, lives: START_LIVES, best: 1, help: {}, followed: [], likeAcc: 0, dots: '' };
+let S = { level: 1, seed: (Math.random() * 1e9) | 0, deaths: 0, best: 1, help: {}, followed: [], likeAcc: 0, dots: '' };
 try { if (Q.get('reset') === '1') localStorage.removeItem(SAVE); const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.level) S = Object.assign(S, s); } catch (e) {}
 let M = null, dots = null, eatenAt = null, dotsLeft = 0, dotsTotal = 0, P = null, mons = [], regrowT = 0;
-let powerUntil = 0, boostUntil = 0, readyUntil = 0, levelUp = null, gameOver = null, flash = 0, shake = 0, popup = null, nextPopup = rnd(480, 600), helpSay = 0;
+let powerUntil = 0, boostUntil = 0, readyUntil = 0, levelUp = null, flash = 0, shake = 0, popup = null, nextPopup = rnd(480, 600), helpSay = 0;
 const fx = [], floats = [], toasts = [], seenUser = new Set(), lastShare = new Map(), imgs = new Map();
 function avatar(url) { if (!url) return null; if (imgs.has(url)) return imgs.get(url); const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = url; imgs.set(url, im); return im; }
 
@@ -65,51 +66,54 @@ function avatar(url) { if (!url) return null; if (imgs.has(url)) return imgs.get
 function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const DIRS = [[0, -1, 1, 4], [1, 0, 2, 8], [0, 1, 4, 1], [-1, 0, 8, 2]];
 function makeMaze(seed, level) {
-  const n = sizeOf(level), r = mulberry(seed), open = new Uint8Array(n * n), seen = new Uint8Array(n * n);
-  const st = [(r() * n | 0) + (r() * n | 0) * n]; seen[st[0]] = 1;
+  const [w, h] = sizeOf(level), N = w * h, r = mulberry(seed), open = new Uint8Array(N), seen = new Uint8Array(N);
+  const inside = (x, y) => x >= 0 && y >= 0 && x < w && y < h;
+  const st = [(r() * w | 0) + (r() * h | 0) * w]; seen[st[0]] = 1;
   while (st.length) {
-    const c = st[st.length - 1], x = c % n, y = c / n | 0, opts = [];
-    for (const d of DIRS) { const nx = x + d[0], ny = y + d[1]; if (nx >= 0 && ny >= 0 && nx < n && ny < n && !seen[nx + ny * n]) opts.push(d); }
+    const c = st[st.length - 1], x = c % w, y = c / w | 0, opts = [];
+    for (const d of DIRS) { const nx = x + d[0], ny = y + d[1]; if (inside(nx, ny) && !seen[nx + ny * w]) opts.push(d); }
     if (!opts.length) { st.pop(); continue; }
-    const d = opts[r() * opts.length | 0], nc = x + d[0] + (y + d[1]) * n; open[c] |= d[2]; open[nc] |= d[3]; seen[nc] = 1; st.push(nc);
+    const d = opts[r() * opts.length | 0], nc = x + d[0] + (y + d[1]) * w; open[c] |= d[2]; open[nc] |= d[3]; seen[nc] = 1; st.push(nc);
   }
   /* many extra openings: loops give Chompy escape routes, like an arcade maze */
-  for (let i = 0, k = Math.round(n * n * 0.22); i < k; i++) {
-    const x = r() * n | 0, y = r() * n | 0, d = DIRS[r() * 4 | 0], nx = x + d[0], ny = y + d[1];
-    if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue; open[x + y * n] |= d[2]; open[nx + ny * n] |= d[3];
+  for (let i = 0, k = Math.round(N * 0.22); i < k; i++) {
+    const x = r() * w | 0, y = r() * h | 0, d = DIRS[r() * 4 | 0], nx = x + d[0], ny = y + d[1];
+    if (!inside(nx, ny)) continue; open[x + y * w] |= d[2]; open[nx + ny * w] |= d[3];
   }
   /* no dead ends: every cell gets at least 2 exits */
-  for (let c = 0; c < n * n; c++) {
+  for (let c = 0; c < N; c++) {
     let exits = 0; for (const d of DIRS) if (open[c] & d[2]) exits++;
-    if (exits >= 2) continue; const x = c % n, y = c / n | 0;
-    for (const d of DIRS) { const nx = x + d[0], ny = y + d[1]; if (nx < 0 || ny < 0 || nx >= n || ny >= n || (open[c] & d[2])) continue; open[c] |= d[2]; open[nx + ny * n] |= d[3]; break; }
+    if (exits >= 2) continue; const x = c % w, y = c / w | 0;
+    for (const d of DIRS) { const nx = x + d[0], ny = y + d[1]; if (!inside(nx, ny) || (open[c] & d[2])) continue; open[c] |= d[2]; open[nx + ny * w] |= d[3]; break; }
   }
-  const th = theme(), mk = () => { const c = document.createElement('canvas'); c.width = MS; c.height = MS; return c; };
-  const img = mk(), g = img.getContext('2d'), wt = Math.max(5, MS / n * 0.16), pad = wt / 2 + 6, cs = (MS - pad * 2) / n;
-  g.fillStyle = th.floor; g.fillRect(0, 0, MS, MS); g.fillStyle = th.floor2;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if ((x + y) % 2) g.fillRect(pad + x * cs, pad + y * cs, cs, cs);
+  const th = theme(), img = document.createElement('canvas'); img.width = MW; img.height = MH;
+  const g = img.getContext('2d'), wt = Math.max(4, Math.min(MW / w, MH / h) * 0.15), pad = wt / 2 + 6, cs = Math.min((MW - pad * 2) / w, (MH - pad * 2) / h);
+  const ox = (MW - cs * w) / 2, oy = (MH - cs * h) / 2;
+  g.fillStyle = th.floor; g.fillRect(0, 0, MW, MH); g.fillStyle = th.floor2;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if ((x + y) % 2) g.fillRect(ox + x * cs, oy + y * cs, cs, cs);
   const segs = [];
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const o = open[x + y * n];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = open[x + y * w];
     if (!(o & 1)) segs.push([x, y, x + 1, y]); if (!(o & 8)) segs.push([x, y, x, y + 1]);
-    if (x === n - 1 && !(o & 2)) segs.push([x + 1, y, x + 1, y + 1]); if (y === n - 1 && !(o & 4)) segs.push([x, y + 1, x + 1, y + 1]);
+    if (x === w - 1 && !(o & 2)) segs.push([x + 1, y, x + 1, y + 1]); if (y === h - 1 && !(o & 4)) segs.push([x, y + 1, x + 1, y + 1]);
   }
-  const path = () => { g.beginPath(); for (const s of segs) { g.moveTo(pad + s[0] * cs, pad + s[1] * cs); g.lineTo(pad + s[2] * cs, pad + s[3] * cs); } };
+  const path = () => { g.beginPath(); for (const s of segs) { g.moveTo(ox + s[0] * cs, oy + s[1] * cs); g.lineTo(ox + s[2] * cs, oy + s[3] * cs); } };
   g.lineCap = 'round'; g.lineJoin = 'round';
   g.save(); g.shadowColor = th.wall; g.shadowBlur = wt * 2.2; g.strokeStyle = th.wall; g.lineWidth = wt; path(); g.stroke(); g.restore();
   g.strokeStyle = th.wall; g.lineWidth = wt; path(); g.stroke();
   g.strokeStyle = th.edge; g.lineWidth = Math.max(1.5, wt * 0.3); path(); g.stroke();
-  const ctr = new Float32Array(n * n * 2);
-  for (let i = 0; i < n * n; i++) { ctr[i * 2] = MX + pad + ((i % n) + 0.5) * cs; ctr[i * 2 + 1] = MY + pad + ((i / n | 0) + 0.5) * cs; }
-  const nb = []; for (let c = 0; c < n * n; c++) { const out = [], x = c % n, y = c / n | 0; for (const d of DIRS) if (open[c] & d[2]) out.push(x + d[0] + (y + d[1]) * n); nb.push(out); }
-  return { n, open, cs, img, ctr, nb, corners: [0, n - 1, n * (n - 1), n * n - 1], start: (n >> 1) + (n >> 1) * n };
+  const ctr = new Float32Array(N * 2);
+  for (let i = 0; i < N; i++) { ctr[i * 2] = MX + ox + ((i % w) + 0.5) * cs; ctr[i * 2 + 1] = MY + oy + ((i / w | 0) + 0.5) * cs; }
+  const nb = []; for (let c = 0; c < N; c++) { const out = [], x = c % w, y = c / w | 0; for (const d of DIRS) if (open[c] & d[2]) out.push(x + d[0] + (y + d[1]) * w); nb.push(out); }
+  /* M.n is the number of columns (cell index = x + y * n); M.N is the number of cells */
+  return { n: w, h, N, open, cs, img, ctr, nb, corners: [0, w - 1, w * (h - 1), N - 1], start: (w >> 1) + (h >> 1) * w };
 }
 const ctr = (c) => [M.ctr[c * 2], M.ctr[c * 2 + 1]];
 const nbs = (c) => M.nb[c];
 const cdist = (a, b) => Math.abs(a % M.n - b % M.n) + Math.abs((a / M.n | 0) - (b / M.n | 0));
 /* first step on the shortest path to the nearest cell matching goal(); blocked cells are avoided */
 function bfs(src, goal, block, maxD = 1e9) {
-  const N = M.n * M.n, prev = new Int32Array(N).fill(-1), dist = new Int16Array(N), q = new Int32Array(N); let h = 0, t = 0; q[t++] = src; prev[src] = src;
+  const N = M.N, prev = new Int32Array(N).fill(-1), dist = new Int16Array(N), q = new Int32Array(N); let h = 0, t = 0; q[t++] = src; prev[src] = src;
   while (h < t) {
     const c = q[h++];
     if (c !== src && goal(c)) { let s = c; while (prev[s] !== src) s = prev[s]; return s; }
@@ -119,7 +123,7 @@ function bfs(src, goal, block, maxD = 1e9) {
   return -1;
 }
 function distFrom(sources) {
-  const N = M.n * M.n, d = new Int16Array(N).fill(999), q = new Int32Array(N); let h = 0, t = 0;
+  const N = M.N, d = new Int16Array(N).fill(999), q = new Int32Array(N); let h = 0, t = 0;
   for (const s of sources) if (d[s] > 0) { d[s] = 0; q[t++] = s; }
   while (h < t) { const c = q[h++]; for (const nb of nbs(c)) if (d[nb] > d[c] + 1) { d[nb] = d[c] + 1; q[t++] = nb; } }
   return d;
@@ -130,13 +134,13 @@ const mover = (c) => ({ c, next: c, p: 0, prev: -1 });
 function pos(e) { const [ax, ay] = ctr(e.c), [bx, by] = ctr(e.next); return [ax + (bx - ax) * e.p, ay + (by - ay) * e.p]; }
 function advance(e, sp, dt, arrive, choose) {
   e.p += sp * dt; let g = 0;
-  while (e.p >= 1 && g++ < 20) { e.p -= 1; e.prev = e.c; e.c = e.next; if (arrive) arrive(e); if (levelUp || !P.alive) { e.p = 0; e.next = e.c; return; } e.next = choose(e); if (e.next === e.c) { e.p = 0; break; } }
+  while (e.p >= 1 && g++ < 20) { e.p -= 1; e.prev = e.c; e.c = e.next; if (arrive) arrive(e); if (levelUp || (e === P && !P.alive)) { e.p = 0; e.next = e.c; return; } e.next = choose(e); if (e.next === e.c) { e.p = 0; break; } }
 }
 const active = (m) => T >= m.goneUntil;
 function newMonster(name, by) {
   let corner = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[mons.length % 2];
-  if (name) { const far = []; for (let c = 0; c < M.n * M.n; c++) if (cdist(c, P.c) >= Math.max(6, M.n >> 1)) far.push(c); if (far.length) corner = pick(far); }
-  const m = Object.assign(mover(corner), { col: name ? MON_COLS[hash(name) % MON_COLS.length] : MON_COLS[mons.length % MON_COLS.length], name: name || '', smart: name ? 0.8 : rnd(0.5, 0.62) + Math.min(0.2, S.level * 0.03), scared: false, goneUntil: 0, born: T, wob: rnd(0, 6), until: name ? T + GIFT_MON_S : 0 });
+  if (name) { const far = []; for (let c = 0; c < M.N; c++) if (cdist(c, P.c) >= Math.max(5, M.n >> 1)) far.push(c); if (far.length) corner = pick(far); }
+  const m = Object.assign(mover(corner), { col: name ? MON_COLS[hash(name) % MON_COLS.length] : MON_COLS[mons.length % MON_COLS.length], name: name || '', smart: name ? 0.8 : rnd(0.5, 0.62) + Math.min(0.2, S.level * 0.03), scared: false, goneUntil: 0, born: T, wob: rnd(0, 6), until: 0 });
   m.next = monChoose(m); return m;
 }
 function monChoose(m) {
@@ -147,7 +151,7 @@ function monChoose(m) {
 }
 function chompChoose() {
   const h = P.c, safe = T < P.inv;
-  const threats = mons.filter(m => active(m) && !m.scared), block = new Uint8Array(M.n * M.n);
+  const threats = mons.filter(m => active(m) && !m.scared), block = new Uint8Array(M.N);
   if (!safe) for (const m of threats) for (const c of [m.c, m.next]) { block[c] = 1; for (const nb of nbs(c)) block[nb] = 1; }
   block[h] = 0;
   /* powered up: go after blue monsters that are close */
@@ -168,7 +172,7 @@ function chompArrive() {
 
 /* ---------------- game flow ---------------- */
 function fillDots() {
-  const n = M.n; dots = new Uint8Array(n * n).fill(1); dots[M.start] = 0; eatenAt = new Float32Array(n * n).fill(-999);
+  dots = new Uint8Array(M.N).fill(1); dots[M.start] = 0; eatenAt = new Float32Array(M.N).fill(-999);
   const cs = M.corners.slice().sort(() => Math.random() - 0.5); dots[cs[0]] = 2; dots[cs[1]] = 2;
   countDots(); dotsTotal = dotsLeft;
 }
@@ -189,26 +193,31 @@ function refillDots() {
   dotsLeft += k; dotsTotal = Math.max(dotsTotal, dotsLeft); flash = 0.35; sfx.monster(); return k;
 }
 function countDots() { dotsLeft = 0; for (let i = 0; i < dots.length; i++) if (dots[i] === 1) dotsLeft++; }
+/* no hearts: Chompy always comes back at the start, frozen for 3 seconds; monsters keep moving */
+function respawnChompy() {
+  P = Object.assign(mover(M.start), { alive: true, inv: T + 3.6, frozenUntil: T + 3, shield: 0, dir: [1, 0], deadT: 0, megaT: -9 });
+  const [x, y] = ctr(M.start); fx.push({ k: 'ring', x, y, t: T, r: 120, col: '#9fe8ff' });
+}
 function spawnPlayers() {
-  P = Object.assign(mover(M.start), { alive: true, inv: T + 2.5, dir: [1, 0], deadT: 0, megaT: -9 });
-  /* after Chompy gets caught, gift monsters leave, so one big gift costs a heart, not the whole game */
-  const named = []; mons = [];
+  P = Object.assign(mover(M.start), { alive: true, inv: T + 2.5, frozenUntil: 0, shield: 0, dir: [1, 0], deadT: 0, megaT: -9 });
+  /* gift monsters stay after Chompy is caught: they only go away on game over or a cleared level */
+  const named = mons.filter(m => m.name).map(m => m.name); mons = [];
   for (let i = 0; i < monCount(S.level); i++) mons.push(newMonster());
-  for (const [who, until] of named) { const m = newMonster(who); m.until = until; mons.push(m); }
+  for (const who of named) mons.push(newMonster(who));
   readyUntil = T + 2; powerUntil = 0; P.next = chompChoose();
 }
 function startLevel(lv) {
-  S.level = lv; S.seed = (Math.random() * 1e9) | 0; S.best = Math.max(S.best || 1, lv);
+  S.level = lv; S.deaths = 0; S.seed = (Math.random() * 1e9) | 0; S.best = Math.max(S.best || 1, lv);
   M = makeMaze(S.seed, lv); fillDots(); mons = []; spawnPlayers(); save();
 }
 function startPower(by) {
   powerUntil = Math.min(T + 20, Math.max(powerUntil, T) + POWER_S); sfx.power();
   for (const m of mons) if (active(m) && !m.scared) { m.scared = true; const t = m.c; m.c = m.next; m.next = t; m.p = 1 - m.p; m.prev = -1; }
 }
-function caught() {
-  P.alive = false; P.deadT = T; S.lives--; shake = 16; sfx.caught();
+function caught(m) {
+  P.alive = false; P.deadT = T; S.deaths = (S.deaths || 0) + 1; shake = 16; sfx.caught();
   const [x, y] = pos(P); for (let i = 0; i < 30; i++) fx.push({ k: 'p', x, y, vx: rnd(-300, 300), vy: rnd(-380, 80), life: rnd(0.5, 1), t: T, col: pick(['#b6f03c', '#7bc91e', '#ffffff']), r: rnd(4, 8) });
-  say(S.lives > 0 ? `😵 Caught! ${S.lives} ${S.lives === 1 ? 'heart' : 'hearts'} left` : '💀 No hearts left!', '#ff9a9a');
+  say(m && m.name ? `😵 @${m.name}'s monster got Chompy!` : '😵 Chompy got caught!', '#ff9a9a');
 }
 function eatMonster(m) {
   const [x, y] = pos(m); m.goneUntil = T + 5; m.gone = true; m.scared = false; sfx.eatMon();
@@ -231,7 +240,7 @@ function addPellet() {
 
 /* ---------------- fx ---------------- */
 function say(text, col = '#ffffff') { toasts.push({ text, col, t: T }); if (toasts.length > 3) toasts.shift(); }
-function confetti(n) { for (let i = 0; i < n; i++) fx.push({ k: 'c', x: rnd(MX, MX + MS), y: rnd(MY - 300, MY), vx: rnd(-60, 60), vy: rnd(200, 420), life: rnd(2.5, 4), t: T, col: pick(['#ff5c8a', '#ffe14a', '#b6f03c', '#7fe8ff', '#c77dff', '#ffffff']), r: rnd(5, 10), a: rnd(0, 6) }); }
+function confetti(n) { for (let i = 0; i < n; i++) fx.push({ k: 'c', x: rnd(MX, MX + MW), y: rnd(MY - 300, MY), vx: rnd(-60, 60), vy: rnd(200, 420), life: rnd(2.5, 4), t: T, col: pick(['#ff5c8a', '#ffe14a', '#b6f03c', '#7fe8ff', '#c77dff', '#ffffff']), r: rnd(5, 10), a: rnd(0, 6) }); }
 
 /* ---------------- sound ---------------- */
 let AC = null; const ac = () => { if (!SOUND) return null; try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} return AC; };
@@ -262,8 +271,8 @@ function onLike(u, n) {
   S.likeAcc = (S.likeAcc || 0) + n;
   while (S.likeAcc >= LIKES_PER) { S.likeAcc -= LIKES_PER; addPellet(); credit(u, 3); say(`❤️ ${LIKES_PER} likes: power pellet!`, '#ffc2d4'); }
 }
-function addLife(u, n, why) { const before = S.lives; S.lives = Math.min(MAX_LIVES, S.lives + n); sfx.life(); say(`${why} @${nm(u)}: ${S.lives > before ? '+' + (S.lives - before) + ' ❤️' : 'hearts full!'}`, '#ffb3c8'); }
-function onFollow(u) { if (S.followed.includes(u.id)) return; S.followed.push(u.id); if (S.followed.length > 3000) S.followed.splice(0, 500); credit(u, 10); addLife(u, 1, '➕'); }
+function shield(u, secs) { P.shield = Math.max(P.shield || 0, T) + secs; P.inv = Math.max(P.inv, P.shield); sfx.life(); say(`🛡️ @${nm(u)} gave Chompy a ${secs}s shield!`, '#bfe6ff'); }
+function onFollow(u) { if (S.followed.includes(u.id)) return; S.followed.push(u.id); if (S.followed.length > 3000) S.followed.splice(0, 500); credit(u, 10); shield(u, 10); }
 function onShare(u) { const l = lastShare.get(u.id); if (l != null && T - l < 60) return; lastShare.set(u.id, T); credit(u, 5); addPellet(); say(`🔁 @${nm(u)} shared: power pellet!`, '#c8f0ff'); }
 function sendMonsters(u, c) {
   let k = 0; for (let i = 0; i < c && mons.length < MAX_MONS; i++, k++) { const m = newMonster(nm(u)); mons.push(m); const [x, y] = pos(m); fx.push({ k: 'ring', x, y, t: T, r: 120, col: m.col }); }
@@ -289,11 +298,12 @@ function host(text) {
   const p = text.trim().toLowerCase().replace(/^!+/, '').split(/\s+/), c = p[0], a = Number(p[1]);
   const gift = { rose: 'Rose', gg: 'GG', fire: 'Fire', icecream: 'Ice Cream Cone', rosa: 'Rosa', doughnut: 'Doughnut', donut: 'Doughnut' }[c];
   if (gift) return onGift(HU, gift, 1, a > 0 ? Math.min(a, 10) : 1);
-  if (c === 'reset') { S.help = {}; S.lives = START_LIVES; gameOver = null; levelUp = null; startLevel(1); say('🔄 New game!'); }
+  if (c === 'reset') { S.help = {}; levelUp = null; startLevel(1); say('🔄 New game!'); }
   else if (c === 'maze') { startLevel(S.level); say('🌀 New maze!'); }
   else if (c === 'level') { if (!levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); } }
   else if (c === 'power') addPellet();
-  else if (c === 'life') addLife(HU, 1, '❤️');
+  else if (c === 'shield') shield(HU, 10);
+  else if (c === 'calm') { mons = mons.filter(m => !m.name); say('😌 Gift monsters cleared'); }
   else if (c === 'monster') sendMonsters(HU, 1);
   else if (c === 'mega') mega('Host');
   else if (c === 'speed') boostUntil = T + 10;
@@ -309,33 +319,33 @@ function save() {
 }
 setInterval(save, 5000);
 M = makeMaze(S.seed, S.level);
-if (S.dots && S.dots.length === M.n * M.n) { dots = Uint8Array.from(S.dots, ch => ch.charCodeAt(0) - 48); eatenAt = new Float32Array(M.n * M.n).fill(-999); countDots(); dotsTotal = M.n * M.n - 1; if (!dotsLeft) fillDots(); } else fillDots();
-if (S.lives <= 0) S.lives = START_LIVES;
+if (S.dots && S.dots.length === M.N) { dots = Uint8Array.from(S.dots, ch => ch.charCodeAt(0) - 48); eatenAt = new Float32Array(M.N).fill(-999); countDots(); dotsTotal = M.N - 1; if (!dotsLeft) fillDots(); } else fillDots();
 spawnPlayers();
 
 /* ---------------- update ---------------- */
 function tick(dt) {
   if (shake > 0) shake = Math.max(0, shake - dt * 50); if (flash > 0) flash = Math.max(0, flash - dt * 1.6);
   if (T > nextPopup) showPopup();
-  if (gameOver) { if (T - gameOver.t > 5) { gameOver = null; S.lives = START_LIVES; startLevel(1); say('🎮 New game! Help Chompy!', '#b6f03c'); } }
-  else if (levelUp) { if (T - levelUp.t > 3.6) { levelUp = null; startLevel(S.level + 1); say(`🎉 Level ${S.level}! Bigger maze, more monsters`, '#b6f03c'); } }
-  else if (!P.alive) { if (T - P.deadT > 1.6) { if (S.lives <= 0) { gameOver = { t: T, level: S.level }; sfx.over(); } else spawnPlayers(); } }
+  if (levelUp) { if (T - levelUp.t > 3.6) { levelUp = null; startLevel(S.level + 1); say(`🎉 Level ${S.level}! Bigger maze, more monsters`, '#b6f03c'); } }
   else if (T >= readyUntil) {
+    if (!P.alive && T - P.deadT > 1.2) respawnChompy();
     if (T >= powerUntil) for (const m of mons) m.scared = false;
     regrow();
-    for (let i = mons.length - 1; i >= 0; i--) { const m = mons[i]; if (m.until && T > m.until) { if (active(m)) { const [x, y] = pos(m); for (let k = 0; k < 14; k++) fx.push({ k: 'p', x, y, vx: rnd(-160, 160), vy: rnd(-200, 40), life: 0.6, t: T, col: m.col, r: rnd(3, 6) }); } mons.splice(i, 1); } }
     for (const m of mons) {
       if (!active(m)) continue;
       if (m.gone) { m.gone = false; const cn = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[0]; Object.assign(m, mover(cn), { scared: false, born: T }); m.next = monChoose(m); }
       advance(m, monSpeed(S.level) * (m.scared ? 0.55 : m.name ? 1.08 : 1), dt, null, monChoose);
     }
-    const sp = BASE_SPEED * (T < boostUntil ? 1.45 : 1) * (T < powerUntil ? 1.1 : 1);
-    advance(P, sp, dt, chompArrive, chompChoose);
-    const [ax, ay] = ctr(P.c), [bx, by] = ctr(P.next); if (P.next !== P.c) { const l = Math.hypot(bx - ax, by - ay); P.dir = [(bx - ax) / l, (by - ay) / l]; }
+    if (P.alive && T >= P.frozenUntil) {
+      if (P.next === P.c) P.next = chompChoose();
+      const sp = BASE_SPEED * (T < boostUntil ? 1.45 : 1) * (T < powerUntil ? 1.1 : 1);
+      advance(P, sp, dt, chompArrive, chompChoose);
+      const [ax, ay] = ctr(P.c), [bx, by] = ctr(P.next); if (P.next !== P.c) { const l = Math.hypot(bx - ax, by - ay); P.dir = [(bx - ax) / l, (by - ay) / l]; }
+    }
     if (P.alive && !levelUp) {
       const [px, py] = pos(P);
       for (const m of mons) { if (!active(m)) continue; const [mx, my] = pos(m); const d = Math.hypot(mx - px, my - py);
-        if (d < M.cs * 0.62) { if (m.scared) eatMonster(m); else if (T >= P.inv && T - m.born > 1.5) { caught(); break; } }
+        if (d < M.cs * 0.62) { if (m.scared) eatMonster(m); else if (T >= P.inv && T - m.born > 0.4) { caught(m); break; } }
         else if (!m.scared && d < M.cs * 2.2 && T - helpSay > 12 && T >= P.inv) { helpSay = T; P.sayT = T; } }
     }
   }
@@ -349,7 +359,7 @@ function rr(x, y, w, h, r) { X.beginPath(); X.moveTo(x + r, y); X.arcTo(x + w, y
 function fitText(t, max, size, weight = 800) { let s = size; X.font = `${weight} ${s}px ${FONT}`; while (X.measureText(t).width > max && s > 12) { s -= 1; X.font = `${weight} ${s}px ${FONT}`; } }
 function outlined(t, x, y, fill, stroke, lw) { X.lineJoin = 'round'; X.strokeStyle = stroke; X.lineWidth = lw; X.strokeText(t, x, y); X.fillStyle = fill; X.fillText(t, x, y); }
 function drawBG() { const th = theme(), g = X.createLinearGradient(0, 0, 0, H); g.addColorStop(0, th.bg); g.addColorStop(0.5, th.floor); g.addColorStop(1, th.bg); X.fillStyle = g; X.fillRect(-60, -60, W + 120, H + 120); }
-const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = 🔵 power pellet`, 'Follow = ❤️ extra heart', 'Eat every dot = next level', 'Gifts add dots & monsters 👾', `Best: Level ${S.best || 1}`];
+const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = 🔵 power pellet`, 'Follow = 🛡️ 10s shield', 'Eat every dot = next level', 'Gifts add dots & monsters 👾', `Best: Level ${S.best || 1}`];
 function drawHUD() {
   const th = theme(); X.textAlign = 'center'; X.textBaseline = 'middle';
   X.font = `900 70px ${FONT}`; outlined('CHOMP MAZE', W / 2, 200, '#b6f03c', '#1d3a05', 14);
@@ -359,8 +369,8 @@ function drawHUD() {
   if (pr > 0) { rr(bx + 4, by + 4, Math.max(44, (bw - 8) * pr), bh - 8, 22); const g = X.createLinearGradient(bx, 0, bx + bw, 0); g.addColorStop(0, th.wall); g.addColorStop(1, th.edge); X.fillStyle = g; X.fill(); }
   X.font = `900 30px ${FONT}`; X.textAlign = 'left'; outlined(`LEVEL ${S.level}`, bx + 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   X.textAlign = 'center'; outlined(`${dotsLeft} dots left`, W / 2, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
-  X.textAlign = 'right'; outlined(`❤️ ${S.lives}`, bx + bw - 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
-  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '🔵 Power'], ['➕ Follow', '❤️ Heart'], ['🔁 Share', '🔵 Power'],
+  X.textAlign = 'right'; outlined(`💀 ${S.deaths || 0}`, bx + bw - 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
+  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '🔵 Power'], ['➕ Follow', '🛡️ Shield'], ['🔁 Share', '🔵 Power'],
                  ['Rose', '+25 dots', 'rose'], ['GG', '👾 x3', 'gg'], ['Rosa', '🔄 Refill', 'rosa'], ['Doughnut', '👾 x10', 'doughnut']];
   const cw = 229, ch = 54, gx = 8, gy = 10;
   chips.forEach((c, i) => {
@@ -372,9 +382,9 @@ function drawHUD() {
   });
 }
 function drawMaze() {
-  const th = theme(); X.save(); X.shadowColor = th.wall; X.shadowBlur = 40; rr(MX - 10, MY - 10, MS + 20, MS + 20, 22); X.fillStyle = th.bg; X.fill(); X.restore();
-  X.save(); rr(MX, MY, MS, MS, 14); X.clip(); X.drawImage(M.img, MX, MY); X.restore();
-  rr(MX - 10, MY - 10, MS + 20, MS + 20, 22); X.strokeStyle = th.wall; X.lineWidth = 4; X.stroke();
+  const th = theme(); X.save(); X.shadowColor = th.wall; X.shadowBlur = 40; rr(MX - 10, MY - 10, MW + 20, MH + 20, 22); X.fillStyle = th.bg; X.fill(); X.restore();
+  X.save(); rr(MX, MY, MW, MH, 14); X.clip(); X.drawImage(M.img, MX, MY); X.restore();
+  rr(MX - 10, MY - 10, MW + 20, MH + 20, 22); X.strokeStyle = th.wall; X.lineWidth = 4; X.stroke();
 }
 function drawDots() {
   const r = Math.max(3, M.cs * 0.09), pr = M.cs * 0.24, k = (Math.sin(T * 6) + 1) / 2;
@@ -390,7 +400,7 @@ function drawChompy() {
   if (!P) return; let [x, y] = pos(P); const [dx, dy] = P.dir, base = M.cs * 0.42;
   let R = base * (T - P.megaT < 0.8 ? 1 + Math.sin((T - P.megaT) / 0.8 * Math.PI) * 0.6 : 1), rot = 0, alpha = 1;
   if (!P.alive) { const k = clamp((T - P.deadT) / 1.4); R *= 1 - k; rot = k * 10; if (k >= 1) return; }
-  else if (T < P.inv && !levelUp) alpha = (Math.floor(T * 10) % 2) ? 0.35 : 1;
+  else if (T >= P.frozenUntil && T >= P.shield && T < P.inv && !levelUp) alpha = (Math.floor(T * 10) % 2) ? 0.35 : 1;
   X.save(); X.globalAlpha = alpha; X.translate(x, y); X.rotate(rot + (P.alive ? dx * 0.18 : 0));
   if (T < boostUntil && P.alive) { X.globalAlpha = alpha * 0.3; X.fillStyle = '#b6f03c'; X.beginPath(); X.arc(-dx * R * 0.7, -dy * R * 0.7, R * 0.85, 0, 7); X.fill(); X.beginPath(); X.arc(-dx * R * 1.3, -dy * R * 1.3, R * 0.6, 0, 7); X.fill(); X.globalAlpha = alpha; }
   X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(0, R * 0.95, R * 0.85, R * 0.25, 0, 0, 7); X.fill();
@@ -410,8 +420,12 @@ function drawChompy() {
   }
   X.fillStyle = 'rgba(255,120,140,0.35)'; for (const s2 of [-1, 1]) { X.beginPath(); X.ellipse(s2 * R * 0.62, R * 0.12, R * 0.14, R * 0.08, 0, 0, 7); X.fill(); }
   X.restore();
+  if (P.alive && T < P.frozenUntil) {
+    X.fillStyle = 'rgba(150,220,255,0.45)'; X.beginPath(); X.arc(x, y, R * 1.25, 0, 7); X.fill(); X.strokeStyle = '#e6f8ff'; X.lineWidth = 3; X.stroke();
+    X.textAlign = 'center'; X.textBaseline = 'middle'; X.font = `900 ${Math.max(28, R * 1.1)}px ${FONT}`; outlined(`❄️ ${Math.ceil(P.frozenUntil - T)}`, x, y - R - 30, '#e6f8ff', 'rgba(0,0,0,0.85)', 7);
+  } else if (P.alive && T < P.shield) { X.strokeStyle = `rgba(160,220,255,${0.6 + Math.sin(T * 8) * 0.3})`; X.lineWidth = 5; X.beginPath(); X.arc(x, y, R * 1.35, 0, 7); X.stroke(); }
   if (P.alive && P.sayT && T - P.sayT < 1.8 && !levelUp) {
-    const t = 'Help! Comment! ⚡'; X.font = `800 28px ${FONT}`; const w = X.measureText(t).width + 30, bx = clamp(x - w / 2, MX + 6, MX + MS - w - 6), byy = Math.max(MY + 8, y - R - 76);
+    const t = 'Help! Comment! ⚡'; X.font = `800 28px ${FONT}`; const w = X.measureText(t).width + 30, bx = clamp(x - w / 2, MX + 6, MX + MW - w - 6), byy = Math.max(MY + 8, y - R - 76);
     rr(bx, byy, w, 50, 18); X.fillStyle = 'rgba(255,255,255,0.95)'; X.fill(); X.fillStyle = '#1a1a1a'; X.textAlign = 'center'; X.textBaseline = 'middle'; X.fillText(t, bx + w / 2, byy + 26);
   }
 }
@@ -460,11 +474,11 @@ function drawBadges() {
   const b = []; if (T < powerUntil) b.push(['#7fe8ff', `🔵 POWER ${Math.ceil(powerUntil - T)}s`]); if (T < boostUntil) b.push(['#ffe14a', `⚡ FAST ${Math.ceil(boostUntil - T)}s`]);
   const named = mons.filter(m => m.name && active(m)).length; if (named) b.push(['#ffb36b', `👾 x${named}`]);
   X.textBaseline = 'middle'; X.textAlign = 'left'; let x = MX + 14;
-  for (const [col, t] of b) { X.font = `900 26px ${FONT}`; const w = X.measureText(t).width + 26; rr(x, MY + MS - 58, w, 44, 22); X.fillStyle = 'rgba(0,0,0,0.7)'; X.fill(); X.fillStyle = col; X.fillText(t, x + 13, MY + MS - 35); x += w + 10; }
+  for (const [col, t] of b) { X.font = `900 26px ${FONT}`; const w = X.measureText(t).width + 26; rr(x, MY + MH - 58, w, 44, 22); X.fillStyle = 'rgba(0,0,0,0.7)'; X.fill(); X.fillStyle = col; X.fillText(t, x + 13, MY + MH - 35); x += w + 10; }
 }
 function drawHelpers() {
   const top = Object.values(S.help).sort((a, b) => b.n - a.n).slice(0, 3); if (!top.length) return;
-  X.textBaseline = 'middle'; const y = MY + MS + 50; X.textAlign = 'left';
+  X.textBaseline = 'middle'; const y = MY + MH + 48; X.textAlign = 'left';
   const parts = top.map(f => ({ f, t: f.name })); let tw = 50; for (const p of parts) { X.font = `800 26px ${FONT}`; p.w = Math.min(230, X.measureText(p.t).width) + 52; tw += p.w + 14; }
   let x = W / 2 - tw / 2; rr(x - 14, y - 30, tw + 28, 60, 30); X.fillStyle = 'rgba(0,0,0,0.55)'; X.fill();
   X.font = `900 30px ${FONT}`; X.fillStyle = '#ffe14a'; X.fillText('🏆', x, y + 1); x += 50;
@@ -475,17 +489,16 @@ function drawHelpers() {
   });
 }
 function big(lines, a, s = 1) {
-  X.globalAlpha = a * 0.55; X.fillStyle = '#000'; rr(MX, MY, MS, MS, 14); X.fill(); X.globalAlpha = a;
-  X.save(); X.translate(W / 2, MY + MS / 2 - 40); X.scale(s, s); X.textAlign = 'center'; X.textBaseline = 'middle';
+  X.globalAlpha = a * 0.55; X.fillStyle = '#000'; rr(MX, MY, MW, MH, 14); X.fill(); X.globalAlpha = a;
+  X.save(); X.translate(W / 2, MY + MH / 2 - 40); X.scale(s, s); X.textAlign = 'center'; X.textBaseline = 'middle';
   X.font = `900 104px ${FONT}`; outlined(lines[0], 0, 0, lines[2] || '#ffe14a', 'rgba(0,0,0,0.8)', 16); X.font = `900 46px ${FONT}`; outlined(lines[1], 0, 100, '#ffffff', 'rgba(0,0,0,0.7)', 10); X.restore(); X.globalAlpha = 1;
 }
 function drawOverlays() {
   if (levelUp) { const age = T - levelUp.t; big(['LEVEL CLEAR!', `Level ${S.level + 1}: bigger maze`], clamp(age * 3) * clamp((3.6 - age) * 3), 1 + Math.max(0, 0.4 - age) * 1.5); }
-  else if (gameOver) { const age = T - gameOver.t; big(['GAME OVER', `Reached level ${gameOver.level} · new game in ${Math.max(1, Math.ceil(5 - age))}`, '#ff6b8b'], clamp(age * 3) * clamp((5 - age) * 3)); }
   else if (T < readyUntil && P && P.alive) { X.textAlign = 'center'; X.textBaseline = 'middle'; X.font = `900 76px ${FONT}`; const [x, y] = ctr(M.start); outlined(readyUntil - T > 0.6 ? 'READY?' : 'GO!', W / 2, y - M.cs * 1.3, '#ffe14a', 'rgba(0,0,0,0.85)', 12); }
   if (popup) {
     const age = T - popup.t; if (age > 6) popup = null; else {
-      const a = clamp(Math.min(age * 4, (6 - age) * 3)), s = 1 + Math.sin(T * 6) * 0.04; X.globalAlpha = a; X.save(); X.translate(W / 2, MY + MS / 2); X.scale(s, s);
+      const a = clamp(Math.min(age * 4, (6 - age) * 3)), s = 1 + Math.sin(T * 6) * 0.04; X.globalAlpha = a; X.save(); X.translate(W / 2, MY + MH / 2); X.scale(s, s);
       rr(-400, -90, 800, 180, 40); X.fillStyle = 'rgba(0,0,0,0.8)'; X.fill(); X.strokeStyle = '#b6f03c'; X.lineWidth = 6; X.stroke();
       X.textAlign = 'center'; X.textBaseline = 'middle'; X.font = `900 66px ${FONT}`; outlined('COMMENT ⚡', 0, -22, '#ffffff', '#2f5a06', 12); X.font = `800 34px ${FONT}`; X.fillStyle = '#b6f03c'; X.fillText('to help Chompy run!', 0, 50); X.restore(); X.globalAlpha = 1;
     }
@@ -542,7 +555,7 @@ function frame(now) {
   X.save(); if (shake > 0) X.translate(rnd(-shake, shake), rnd(-shake, shake));
   drawBG(); drawHUD(); drawMaze(); drawDots(); for (const m of mons) drawMonster(m); drawChompy(); drawFx(); drawBadges(); drawToasts(); drawHelpers(); drawOverlays();
   X.restore();
-  if (DEBUG) { X.textAlign = 'left'; X.textBaseline = 'alphabetic'; X.font = `700 22px ${FONT}`; X.fillStyle = wsState === 'connected' ? '#7aff9a' : '#ff8a8a'; X.fillText(`● ${wsState} · dots ${dotsLeft} · monsters ${mons.length} · hearts ${S.lives}${lastGift ? ' · last gift: ' + lastGift : ''}`, 30, H - 34); }
+  if (DEBUG) { X.textAlign = 'left'; X.textBaseline = 'alphabetic'; X.font = `700 22px ${FONT}`; X.fillStyle = wsState === 'connected' ? '#7aff9a' : '#ff8a8a'; X.fillText(`● ${wsState} · dots ${dotsLeft} · monsters ${mons.length} · deaths ${S.deaths}${lastGift ? ' · last gift: ' + lastGift : ''}`, 30, H - 34); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
