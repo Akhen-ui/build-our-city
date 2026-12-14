@@ -17,7 +17,7 @@
    Dots never run out: eaten spots slowly grow dots back (it stops near the end so a level can still be cleared).
    Viewers help:  comment = Chompy runs faster · every 100 likes = +25 dots · follow = 10 s shield · Finger Heart = power up
    Gifts make it harder (labels for TikTok's Viewer Wishes, max 20 chars):
-     Rose "+25 Dots" · GG "3 Monsters" · Rosa "Refill the Maze" · Doughnut "10 Monsters" · Finger Heart "Power Up"
+     Rose "Power Up" · GG "3 Monsters" · Rosa "Refill Dots" · Doughnut "10 Monsters" · Finger Heart "+100 Dots"
      Gift monsters carry the sender's name and stay until the level is cleared (they're meant to ruin the run). Host !calm removes them. Fire / Ice Cream Cone = like GG. Any other gift = power pellet.
    Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds.
    Events come from TikFinity (ws://localhost:21213).
@@ -173,7 +173,8 @@ function chompArrive() {
 /* ---------------- game flow ---------------- */
 function fillDots() {
   dots = new Uint8Array(M.N).fill(1); dots[M.start] = 0; eatenAt = new Float32Array(M.N).fill(-999);
-  for (const c of M.corners) dots[c] = 2;
+  /* 2 power-ups in opposite corners; 3 from level 3 on */
+  const cs = Math.random() < 0.5 ? [0, 3, 1, 2] : [1, 2, 0, 3]; for (let i = 0; i < (S.level >= 3 ? 3 : 2); i++) dots[M.corners[cs[i]]] = 2;
   countDots(); dotsTotal = dotsLeft;
 }
 /* unlimited dots: spots eaten 40+ s ago grow a dot back; stops when under 10% are left so the level can be finished */
@@ -286,11 +287,11 @@ function sendMonsters(u, c) {
   sfx.monster(); say(k ? `👾 @${nm(u)} sent ${k > 1 ? k + ' monsters' : 'a monster'}!` : `👾 @${nm(u)}: the maze is full of monsters!`, '#ffb36b');
 }
 const GIFTS = [
-  { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); const k = addDots(25 * c); sfx.life(); say(`🌹 @${nm(u)} added ${k} dots!`, '#e6dcc4'); } },
+  { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); for (let i = 0; i < Math.min(c, 5); i++) addPellet(); say(`🌹 @${nm(u)}: POWER UP!`, '#9fd8e8'); } },
   { re: /^gg$|^fire$|flame heart|^flame$|ice cream/, go: (u, c) => { credit(u, 3 * c); sendMonsters(u, 3 * c); } },
   { re: /^rosa$/, go: (u, c) => { credit(u, 50 * c); refillDots(); say(`🌷 @${nm(u)} refilled the whole maze! Eat it all again!`, '#ffc6e2'); } },
   { re: /doughnut|donut/, go: (u, c) => { credit(u, 150 * c); sendMonsters(u, 10 * c); } },
-  { re: /finger heart/, go: (u, c) => { credit(u, 5 * c); for (let i = 0; i < Math.min(c, 5); i++) addPellet(); say(`💗 @${nm(u)}: POWER UP!`, '#9fd8e8'); } },
+  { re: /finger heart/, go: (u, c) => { credit(u, 5 * c); const k = addDots(100 * c); sfx.life(); say(`💗 @${nm(u)} added ${k} dots!`, '#e6dcc4'); } },
 ];
 function onGift(u, name, coins, count, gid) {
   const n = String(name || '').trim().toLowerCase(); let g = GIFTS.find(G => G.re.test(n));
@@ -339,8 +340,6 @@ function tick(dt) {
     if (!P.alive && T - P.deadT > 1.2) respawnChompy();
     if (T >= powerUntil) for (const m of mons) m.scared = false;
     regrow(); placePending();
-    /* never go long without a power-up: if none is on the map for 45 s, one appears */
-    if (dots.includes(2)) noPelletT = T; else if (T - noPelletT > 45) { noPelletT = T; addPellet(); say('🔵 A power-up appeared!', '#9fd8e8'); }
     for (const m of mons) {
       if (!active(m)) continue;
       if (m.gone) { m.gone = false; const cn = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[0]; Object.assign(m, mover(cn), { scared: false, born: T }); m.next = monChoose(m); }
@@ -380,11 +379,13 @@ function drawHUD() {
   X.font = `900 30px ${FONT}`; X.textAlign = 'left'; outlined(`LEVEL ${S.level}`, bx + 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   X.textAlign = 'center'; outlined(`${dotsLeft + (S.pend || 0)} dots left`, W / 2, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   X.textAlign = 'right'; outlined(`💀 ${S.deaths || 0}`, bx + bw - 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
-  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '+25 dots'], ['➕ Follow', '🛡️ Shield'], ['', '= Power Up', 'fingerheart'],
-                 ['Rose', '+25 dots', 'rose'], ['GG', '👾 x3', 'gg'], ['Rosa', '🔄 Refill', 'rosa'], ['Doughnut', '👾 x10', 'doughnut']];
-  const cw = 229, ch = 54, gx = 8, gy = 10;
+  /* row 1: free actions + Finger Heart · row 2: the other 4 gifts */
+  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '+25 dots'], ['➕ Follow', '🛡️ Shield'], ['', '+100 dots', 'fingerheart'],
+                 ['', 'Power Up', 'rose'], ['', '3 Monsters', 'gg'], ['', 'Refill dots', 'rosa'], ['', '10 Monsters', 'doughnut']];
+  const ch = 54, gx = 8, gy = 10;
   chips.forEach((c, i) => {
-    const x = 70 + (i % 4) * (cw + gx), y = 352 + Math.floor(i / 4) * (ch + gy), gift = !!c[2]; rr(x, y, cw, ch, 12);
+    const row = i < 4 ? 0 : 1, col = row ? i - 4 : i, per = 4, cw = (940 - gx * (per - 1)) / per;
+    const x = 70 + col * (cw + gx), y = 352 + row * (ch + gy), gift = !!c[2]; rr(x, y, cw, ch, 12);
     X.fillStyle = gift ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.4)'; X.fill(); X.strokeStyle = gift ? 'rgba(255,225,74,0.3)' : 'rgba(255,255,255,0.14)'; X.lineWidth = gift ? 3 : 2; X.stroke();
     const t = c[0] ? `${c[0]} = ${c[1]}` : c[1], ic = c[2] && ICONS[c[2]];
     if (ic && ic.complete && ic.naturalWidth) { X.drawImage(ic, x + 6, y + 3, ch - 6, ch - 6); X.textAlign = 'center'; fitText(t, cw - ch - 8, 26); X.fillStyle = '#fff'; X.fillText(t, x + ch + (cw - ch) / 2, y + ch / 2 + 1); }
