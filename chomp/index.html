@@ -173,7 +173,7 @@ function chompArrive() {
 /* ---------------- game flow ---------------- */
 function fillDots() {
   dots = new Uint8Array(M.N).fill(1); dots[M.start] = 0; eatenAt = new Float32Array(M.N).fill(-999);
-  const cs = M.corners.slice().sort(() => Math.random() - 0.5); dots[cs[0]] = 2; dots[cs[1]] = 2;
+  const cs = M.corners.slice().sort(() => Math.random() - 0.5); dots[cs[0]] = 2; dots[cs[1]] = 2; dots[cs[2]] = 2;
   countDots(); dotsTotal = dotsLeft;
 }
 /* unlimited dots: spots eaten 40+ s ago grow a dot back; stops when under 10% are left so the level can be finished */
@@ -189,7 +189,7 @@ function addDots(n) {
   for (let i = 0; i < k; i++) { const c = pool[i]; dots[c] = 1; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T + i * 0.02, r: 30, col: '#e6dcc4', life: 0.6 }); }
   dotsLeft += k; S.pend = (S.pend || 0) + (n - k); dotsTotal = Math.max(dotsTotal, dotsLeft + S.pend); return n;
 }
-let pendT = 0;
+let pendT = 0, noPelletT = 0;
 function placePending() {
   if (!(S.pend > 0) || T - pendT < 0.15) return; pendT = T;
   const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && cdist(c, P.c) >= 2) pool.push(c);
@@ -339,6 +339,8 @@ function tick(dt) {
     if (!P.alive && T - P.deadT > 1.2) respawnChompy();
     if (T >= powerUntil) for (const m of mons) m.scared = false;
     regrow(); placePending();
+    /* never go long without a power-up: if none is on the map for 45 s, one appears */
+    if (dots.includes(2)) noPelletT = T; else if (T - noPelletT > 45) { noPelletT = T; addPellet(); say('🔵 A power-up appeared!', '#9fd8e8'); }
     for (const m of mons) {
       if (!active(m)) continue;
       if (m.gone) { m.gone = false; const cn = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[0]; Object.assign(m, mover(cn), { scared: false, born: T }); m.next = monChoose(m); }
