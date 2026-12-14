@@ -43,7 +43,7 @@ function spot(r) { return [rnd(AX + r, AX + AW - r), rnd(AY + r, AY + AH - r)]; 
 function makeBlob(u, m = START_M) {
   const [x, y] = spot(30), h = hash(u.id);
   return { id: u.id, name: String(u.nick || u.id).slice(0, 16), pic: u.pic || '', col: COLS[h % COLS.length], x, y, vx: 0, vy: 0, m, dr: 0,
-           dir: null, dirUntil: 0, dashUntil: 0, dashCD: 0, fastUntil: 0, magnetUntil: 0, shieldUntil: T + 3, dead: 0, seen: T, eats: 0, wander: rnd(0, 6.28) };
+           dir: null, dirUntil: 0, dashUntil: 0, dashCD: 0, fastUntil: 0, magnetUntil: 0, shieldUntil: T + 3, dead: 0, seen: T, eats: 0, wander: rnd(0, 6.28), greed: rnd(0.7, 1.4), caution: rnd(0.7, 1.4) };
 }
 for (const b of S.blobs || []) blobs.set(b.id, Object.assign(makeBlob(b, b.m), { x: b.x, y: b.y, pic: b.pic, name: b.name }));
 function save() { S.blobs = [...blobs.values()].map(b => ({ id: b.id, name: b.name, pic: b.pic, m: Math.round(b.m), x: Math.round(b.x), y: Math.round(b.y) })); try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) {} }
@@ -149,6 +149,32 @@ function newRound() { mini = null; bounty = null; nextMini = T + 360; S.frenzySa
   food.length = 0; for (let i = 0; i < FOOD_MAX; i++) addFood(); say(`🍬 Round ${S.round} starts! Comment to join`, '#ffe14a'); save();
 }
 
+/* ---------------- autopilot: every blob plays on its own; comments only nudge it ---------------- */
+const unit = (x, y) => { const l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+function wallPush(b, r) {
+  const m = 70; let x = 0, y = 0; const dl = b.x - (AX + r), dr = AX + AW - r - b.x, du = b.y - (AY + r), dd = AY + AH - r - b.y;
+  if (dl < m) x += (1 - dl / m) ** 2 * 2; if (dr < m) x -= (1 - dr / m) ** 2 * 2; if (du < m) y += (1 - du / m) ** 2 * 2; if (dd < m) y -= (1 - dd / m) ** 2 * 2;
+  return [x, y];
+}
+function brain(b, list, r, dt) {
+  let ax = 0, ay = 0, threat = 0; const greed = b.greed || 1, caution = b.caution || 1;
+  for (const f of food) {                                              // snacks pull, nearer and golden ones more; a cluster pulls harder than one snack
+    const dx = f.x - b.x, dy = f.y - b.y, d2 = dx * dx + dy * dy; if (d2 > 600 * 600) continue;
+    const d = Math.sqrt(d2) + 1, u = Math.max(0.35, d / 100), w = (f.gold ? 20 : 1) * 0.5 / (u * u); ax += dx / d * w; ay += dy / d * w;
+  }
+  for (const o of list) {
+    if (o === b || o.dead) continue; const dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy) + 1, ro = radius(o.m), gap = d - ro - r;
+    if (o.m > b.m * 1.2 && gap < 280 * caution) { const u = Math.max(0.2, gap / 100), w = 7 * caution * Math.min(3, o.m / b.m) / (u * u); ax -= dx / d * w; ay -= dy / d * w; threat++; }
+    else if (b.m > o.m * 1.25 && T > o.shieldUntil && gap < 450) { const u = Math.max(0.3, gap / 100), w = 2.5 * greed * Math.min(2, o.m / b.m * 2) / (u * u); ax += dx / d * w; ay += dy / d * w; }
+  }
+  let [fx, fy] = unit(ax, ay); const strength = Math.hypot(ax, ay);
+  b.wander += rnd(-1, 1) * dt * 1.6; const nw = strength < 0.05 ? 1 : 0.18;   // a little wobble so blobs never look robotic
+  fx += Math.cos(b.wander) * nw; fy += Math.sin(b.wander) * nw;
+  const [wx, wy] = wallPush(b, r); fx += wx * (threat ? 1.6 : 0.5); fy += wy * (threat ? 1.6 : 0.5);
+  if (threat) { const cx = AX + AW / 2 - b.x, cy = AY + AH / 2 - b.y, [ux, uy] = unit(cx, cy); fx += ux * 0.25; fy += uy * 0.25; }   // under attack: drift toward open space, never into a corner
+  return unit(fx, fy);
+}
+
 /* ---------------- simulation ---------------- */
 function tick(dt) {
   if (winner) { if (T - winner.t > 14) newRound(); return; }
@@ -162,24 +188,15 @@ function tick(dt) {
     if (b.dead) { if (T > b.dead) { b.dead = 0; b.m = START_M; [b.x, b.y] = spot(30); b.shieldUntil = T + 3; } continue; }
     if (T - b.seen > 1200) { blobs.delete(b.id); continue; }          // gone for 20 minutes: leave the arena
     const r = radius(b.m);
-    let tx = 0, ty = 0;
     const hunted = b.hunt && T < b.huntUntil ? blobs.get(b.hunt) : null;
-    if (b.dir && T < b.dirUntil) [tx, ty] = b.dir;
-    else if (hunted && !hunted.dead) { tx = hunted.x - b.x; ty = hunted.y - b.y; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l; }
-    else {                                                            // roam: flee bigger blobs, chase smaller ones, else the nearest snack
-      let flee = null, chase = null, fd = 1e9, cd = 1e9;
-      for (const o of list) { if (o === b || o.dead) continue; const d = Math.hypot(o.x - b.x, o.y - b.y) - radius(o.m);
-        if (o.m > b.m * 1.2 && d < r + 170 && d < fd) { fd = d; flee = o; } else if (b.m > o.m * 1.25 && d < 260 && d < cd && T > o.shieldUntil) { cd = d; chase = o; } }
-      if (flee) { tx = b.x - flee.x; ty = b.y - flee.y; }
-      else if (chase) { tx = chase.x - b.x; ty = chase.y - b.y; }
-      else { let best = null, bd = 1e9; for (const f of food) { const d = (f.x - b.x) ** 2 + (f.y - b.y) ** 2; if (d < bd) { bd = d; best = f; } }
-        if (best && bd < 380 * 380) { tx = best.x - b.x; ty = best.y - b.y; } else { b.wander += rnd(-0.6, 0.6) * dt; tx = Math.cos(b.wander); ty = Math.sin(b.wander); } }
-      const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
-    }
+    let [tx, ty] = (b.dir && T < b.dirUntil) ? b.dir : (hunted && !hunted.dead) ? unit(hunted.x - b.x, hunted.y - b.y) : brain(b, list, r, dt);
+    if ((b.dir && T < b.dirUntil) || (hunted && !hunted.dead)) { const [wx, wy] = wallPush(b, r); [tx, ty] = unit(tx + wx * 0.7, ty + wy * 0.7); }
+    if (T < (b.escapeUntil || 0)) [tx, ty] = b.escape;
     let sp = 230 / (1 + r / 55); if (T < b.fastUntil || (mini && mini.k === 'speed')) sp *= 1.6; if (T < b.dashUntil) sp *= 2.2;
     b.vx += (tx * sp - b.vx) * clamp(dt * 3); b.vy += (ty * sp - b.vy) * clamp(dt * 3);
     b.x = clamp(b.x + b.vx * dt, AX + r, AX + AW - r); b.y = clamp(b.y + b.vy * dt, AY + r, AY + AH - r);
-    if (b.x <= AX + r + 1 || b.x >= AX + AW - r - 1) b.wander = Math.PI - b.wander; if (b.y <= AY + r + 1 || b.y >= AY + AH - r - 1) b.wander = -b.wander;
+    /* stuck check: barely moved for 1.5 s = break free toward open space */
+    if (T - (b.chkT || 0) > 1.5) { if (b.chkT && Math.hypot(b.x - b.chkX, b.y - b.chkY) < 30) { const a = Math.atan2(AY + AH / 2 - b.y, AX + AW / 2 - b.x) + rnd(-0.7, 0.7); b.escape = [Math.cos(a), Math.sin(a)]; b.escapeUntil = T + 1.2; b.wander = a; } b.chkT = T; b.chkX = b.x; b.chkY = b.y; }
     if (b.m > 60) b.m -= b.m * 0.0022 * dt;                            // big blobs slowly shrink, so small ones can catch up
     const mag = T < b.magnetUntil ? 260 : 0;
     for (let i = food.length - 1; i >= 0; i--) { const f = food[i], d = Math.hypot(f.x - b.x, f.y - b.y);
