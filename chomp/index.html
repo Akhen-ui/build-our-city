@@ -15,9 +15,9 @@
 /* Chomp Maze: a TikTok LIVE game. Chompy runs the maze on its own, eating every dot while spiky monsters chase it.
    Eat every dot = next level (bigger maze, more monsters). No hearts: caught = respawn at the start, frozen 3 s (💀 counts deaths).
    Dots never run out: eaten spots slowly grow dots back (it stops near the end so a level can still be cleared).
-   Viewers help:  comment = Chompy runs faster · every 100 likes = +25 dots · follow = 10 s shield · share = power pellet
+   Viewers help:  comment = Chompy runs faster · every 100 likes = +25 dots · follow = 10 s shield · Finger Heart = power up
    Gifts make it harder (labels for TikTok's Viewer Wishes, max 20 chars):
-     Rose "+25 Dots" · GG "3 Monsters" · Rosa "Refill the Maze" · Doughnut "10 Monsters"
+     Rose "+25 Dots" · GG "3 Monsters" · Rosa "Refill the Maze" · Doughnut "10 Monsters" · Finger Heart "Power Up"
      Gift monsters carry the sender's name and stay until the level is cleared (they're meant to ruin the run). Host !calm removes them. Fire / Ice Cream Cone = like GG. Any other gift = power pellet.
    Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds.
    Events come from TikFinity (ws://localhost:21213).
@@ -51,7 +51,7 @@ const THEMES = [
 ];
 const MON_COLS = ['#d9707f', '#d9a05f', '#a68bd0', '#d38cad', '#cdb96a', '#d18a6d', '#b98ccf', '#c97ba3'];
 const theme = () => THEMES[(S.level - 1) % THEMES.length];
-const ICONS = {}; for (const k of ['rose', 'gg', 'rosa', 'doughnut']) { ICONS[k] = new Image(); ICONS[k].src = 'icons/' + k + '.png'; }
+const ICONS = {}; for (const k of ['rose', 'gg', 'rosa', 'doughnut', 'fingerheart']) { ICONS[k] = new Image(); ICONS[k].src = 'icons/' + k + '.png'; }
 
 /* ---------------- state ---------------- */
 const SAVE = 'nyk-chomp-maze-v1';
@@ -290,6 +290,7 @@ const GIFTS = [
   { re: /^gg$|^fire$|flame heart|^flame$|ice cream/, go: (u, c) => { credit(u, 3 * c); sendMonsters(u, 3 * c); } },
   { re: /^rosa$/, go: (u, c) => { credit(u, 50 * c); refillDots(); say(`🌷 @${nm(u)} refilled the whole maze! Eat it all again!`, '#ffc6e2'); } },
   { re: /doughnut|donut/, go: (u, c) => { credit(u, 150 * c); sendMonsters(u, 10 * c); } },
+  { re: /finger heart/, go: (u, c) => { credit(u, 5 * c); for (let i = 0; i < Math.min(c, 5); i++) addPellet(); say(`💗 @${nm(u)}: POWER UP!`, '#9fd8e8'); } },
 ];
 function onGift(u, name, coins, count, gid) {
   const n = String(name || '').trim().toLowerCase(); let g = GIFTS.find(G => G.re.test(n));
@@ -303,7 +304,7 @@ function onGift(u, name, coins, count, gid) {
 const HU = { id: 'Host', nick: 'Host' };
 function host(text) {
   const p = text.trim().toLowerCase().replace(/^!+/, '').split(/\s+/), c = p[0], a = Number(p[1]);
-  const gift = { rose: 'Rose', gg: 'GG', fire: 'Fire', icecream: 'Ice Cream Cone', rosa: 'Rosa', doughnut: 'Doughnut', donut: 'Doughnut' }[c];
+  const gift = { rose: 'Rose', gg: 'GG', fire: 'Fire', icecream: 'Ice Cream Cone', rosa: 'Rosa', doughnut: 'Doughnut', donut: 'Doughnut', finger: 'Finger Heart' }[c];
   if (gift) return onGift(HU, gift, 1, a > 0 ? Math.min(a, 10) : 1);
   if (c === 'reset') { S.help = {}; levelUp = null; startLevel(1); say('🔄 New game!'); }
   else if (c === 'maze') { startLevel(S.level); say('🌀 New maze!'); }
@@ -377,13 +378,13 @@ function drawHUD() {
   X.font = `900 30px ${FONT}`; X.textAlign = 'left'; outlined(`LEVEL ${S.level}`, bx + 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   X.textAlign = 'center'; outlined(`${dotsLeft + (S.pend || 0)} dots left`, W / 2, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   X.textAlign = 'right'; outlined(`💀 ${S.deaths || 0}`, bx + bw - 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
-  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '+25 dots'], ['➕ Follow', '🛡️ Shield'], ['🔁 Share', '🔵 Power'],
+  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '+25 dots'], ['➕ Follow', '🛡️ Shield'], ['', '= Power Up', 'fingerheart'],
                  ['Rose', '+25 dots', 'rose'], ['GG', '👾 x3', 'gg'], ['Rosa', '🔄 Refill', 'rosa'], ['Doughnut', '👾 x10', 'doughnut']];
   const cw = 229, ch = 54, gx = 8, gy = 10;
   chips.forEach((c, i) => {
-    const x = 70 + (i % 4) * (cw + gx), y = 352 + Math.floor(i / 4) * (ch + gy), gift = i >= 4; rr(x, y, cw, ch, 12);
+    const x = 70 + (i % 4) * (cw + gx), y = 352 + Math.floor(i / 4) * (ch + gy), gift = !!c[2]; rr(x, y, cw, ch, 12);
     X.fillStyle = gift ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.4)'; X.fill(); X.strokeStyle = gift ? 'rgba(255,225,74,0.3)' : 'rgba(255,255,255,0.14)'; X.lineWidth = gift ? 3 : 2; X.stroke();
-    const t = `${c[0]} = ${c[1]}`, ic = c[2] && ICONS[c[2]];
+    const t = c[0] ? `${c[0]} = ${c[1]}` : c[1], ic = c[2] && ICONS[c[2]];
     if (ic && ic.complete && ic.naturalWidth) { X.drawImage(ic, x + 6, y + 3, ch - 6, ch - 6); X.textAlign = 'center'; fitText(t, cw - ch - 8, 26); X.fillStyle = '#fff'; X.fillText(t, x + ch + (cw - ch) / 2, y + ch / 2 + 1); }
     else { X.textAlign = 'center'; fitText(t, cw - 16, 27); X.fillStyle = '#fff'; X.fillText(t, x + cw / 2, y + ch / 2 + 1); }
   });
@@ -523,8 +524,7 @@ function handle(msg) {
   if (ev === 'chat' || ev === 'comment') return onComment(userOf(d), String(d.comment || d.text || ''));
   if (ev === 'like') return onLike(userOf(d), Number(d.likeCount || d.count || 1));
   if (ev === 'follow') return onFollow(userOf(d));
-  if (ev === 'share') return onShare(userOf(d));
-  if (ev === 'social') { const s = String(d.displayType || d.label || ''); if (/follow/i.test(s)) return onFollow(userOf(d)); if (/share/i.test(s)) return onShare(userOf(d)); }
+  if (ev === 'social') { const s = String(d.displayType || d.label || ''); if (/follow/i.test(s)) return onFollow(userOf(d)); }
   if (ev === 'gift') {
     const gd = d.giftDetails || {}, gg = d.gift || {}, ext = d.extendedGiftInfo || {};
     const type = Number(d.giftType ?? gd.giftType ?? gg.gift_type ?? ext.type ?? 0), end = d.repeatEnd ?? gg.repeat_end;
@@ -546,11 +546,11 @@ connect();
 /* ---------------- test keys + demo ---------------- */
 const NAMES = ['mika', 'jay', 'ellie', 'noodle', 'sam', 'pixel', 'ria', 'tom', 'zoe', 'leo', 'kai', 'luna', 'ben', 'ivy', 'max', 'nori', 'yuki', 'dani', 'rex', 'coco'];
 const fakeU = () => { const n = pick(NAMES) + pick(['', '_22', 'x', '99', '.gg', '07']); return { id: n, nick: n }; };
-const GIFT_KEYS = [['Rose', 1], ['GG', 1], ['Rosa', 10], ['Doughnut', 30], ['Fire', 1], ['Ice Cream Cone', 1]];
+const GIFT_KEYS = [['Rose', 1], ['GG', 1], ['Rosa', 10], ['Doughnut', 30], ['Finger Heart', 5], ['Fire', 1]];
 window.addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); ac();
   if ('123456'.includes(k)) { const g = GIFT_KEYS[+k - 1]; onGift(fakeU(), g[0], g[1], 1); }
   else if (k === 'c') onComment(fakeU(), 'go go'); else if (k === 'j') for (let i = 0; i < 5; i++) onComment(fakeU(), 'run!');
-  else if (k === 'l') onLike(fakeU(), 50); else if (k === 'f') onFollow(fakeU()); else if (k === 's') onShare(fakeU());
+  else if (k === 'l') onLike(fakeU(), 50); else if (k === 'f') onFollow(fakeU()); 
   else if (k === 'p') host('!power'); else if (k === 'm') host('!monster'); else if (k === 'u') host('!level'); else if (k === 'n') host('!maze'); else if (k === 'r') host('!reset'); else if (k === 'o') host('!popup'); });
 if (DEMO) setInterval(() => { const r = Math.random(); if (r < 0.6) onComment(fakeU(), 'go'); else if (r < 0.88) onLike(fakeU(), 25); else if (r < 0.96) onGift(fakeU(), pick(['Rose', 'Rose', 'GG', 'Rosa']), 1, 1); else onFollow(fakeU()); }, 1000);
 
