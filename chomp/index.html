@@ -15,10 +15,11 @@
 /* Chomp Maze: a TikTok LIVE game. Chompy runs the maze on its own, eating every dot while spiky monsters chase it.
    Eat every dot = next level (bigger maze, more monsters). No hearts: caught = respawn at the start, frozen 3 s (💀 counts deaths).
    Dots never run out: eaten spots slowly grow dots back (it stops near the end so a level can still be cleared).
-   Viewers help:  comment = Chompy runs faster · every 100 likes = +25 dots · follow = 10 s shield · Finger Heart = power up
-   Gifts make it harder (labels for TikTok's Viewer Wishes, max 20 chars):
-     Rose "Power Up" · GG "+50 Dots" · Rosa "Refill Dots" · Doughnut "10 Monsters" · Finger Heart "3 Monsters"
-     Gift monsters carry the sender's name and stay until the level is cleared (they're meant to ruin the run). Host !calm removes them. Fire / Ice Cream Cone = like GG (+50 dots). Any other gift = power pellet.
+   Free actions: comment = Chompy runs faster · every 100 likes = +25 dots · follow (first time) = 10 s shield
+   Gifts (labels for TikTok's Viewer Wishes, max 20 chars):
+     Rose "Power Up" (helps) · GG "+50 Dots" · Finger Heart "3 Monsters" · Rosa "Refill Dots" · Doughnut "10 Monsters"
+     Fire / Ice Cream Cone = like GG. Any other gift = power up. Combos multiply (5 GG = 250 dots).
+   Gift monsters carry the sender's name and stay until the level is cleared (they're meant to ruin the run). Host !calm removes them.
    Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds.
    Events come from TikFinity (ws://localhost:21213).
    Options: ?host=a,b ?debug=1 ?demo=1 ?reset=1 ?sound=0 ?vol=0.6 ?speed=5 ?likes=100 ?maxsize=23 ?ws=url */
@@ -59,7 +60,7 @@ let S = { level: 1, seed: (Math.random() * 1e9) | 0, deaths: 0, pend: 0, best: 1
 try { if (Q.get('reset') === '1') localStorage.removeItem(SAVE); const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.level) S = Object.assign(S, s); } catch (e) {}
 let M = null, dots = null, eatenAt = null, dotsLeft = 0, dotsTotal = 0, P = null, mons = [], regrowT = 0;
 let powerUntil = 0, boostUntil = 0, readyUntil = 0, levelUp = null, flash = 0, shake = 0, popup = null, nextPopup = rnd(480, 600), helpSay = 0;
-const fx = [], floats = [], toasts = [], seenUser = new Set(), lastShare = new Map(), imgs = new Map();
+const fx = [], floats = [], toasts = [], seenUser = new Set(), imgs = new Map();
 function avatar(url) { if (!url) return null; if (imgs.has(url)) return imgs.get(url); const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = url; imgs.set(url, im); return im; }
 
 /* ---------------- maze ---------------- */
@@ -281,7 +282,6 @@ function onLike(u, n) {
 }
 function shield(u, secs) { P.shield = Math.max(P.shield || 0, T) + secs; P.inv = Math.max(P.inv, P.shield); sfx.life(); say(`🛡️ @${nm(u)} gave Chompy a ${secs}s shield!`, '#bfe6ff'); }
 function onFollow(u) { if (S.followed.includes(u.id)) return; S.followed.push(u.id); if (S.followed.length > 3000) S.followed.splice(0, 500); credit(u, 10); shield(u, 10); }
-function onShare(u) { const l = lastShare.get(u.id); if (l != null && T - l < 60) return; lastShare.set(u.id, T); credit(u, 5); addPellet(); say(`🔁 @${nm(u)} shared: power pellet!`, '#c8f0ff'); }
 function sendMonsters(u, c) {
   let k = 0; for (let i = 0; i < c && mons.length < MAX_MONS; i++, k++) { const m = newMonster(nm(u)); mons.push(m); const [x, y] = pos(m); fx.push({ k: 'ring', x, y, t: T, r: 120, col: m.col }); }
   sfx.monster(); say(k ? `👾 @${nm(u)} sent ${k > 1 ? k + ' monsters' : 'a monster'}!` : `👾 @${nm(u)}: the maze is full of monsters!`, '#ffb36b');
@@ -368,7 +368,7 @@ function rr(x, y, w, h, r) { X.beginPath(); X.moveTo(x + r, y); X.arcTo(x + w, y
 function fitText(t, max, size, weight = 800) { let s = size; X.font = `${weight} ${s}px ${FONT}`; while (X.measureText(t).width > max && s > 12) { s -= 1; X.font = `${weight} ${s}px ${FONT}`; } }
 function outlined(t, x, y, fill, stroke, lw) { X.lineJoin = 'round'; X.strokeStyle = stroke; X.lineWidth = lw; X.strokeText(t, x, y); X.fillStyle = fill; X.fillText(t, x, y); }
 function drawBG() { const th = theme(), g = X.createLinearGradient(0, 0, 0, H); g.addColorStop(0, th.bg); g.addColorStop(0.5, th.floor); g.addColorStop(1, th.bg); X.fillStyle = g; X.fillRect(-60, -60, W + 120, H + 120); }
-const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = +25 dots`, 'Follow = 🛡️ 10s shield', 'Eat every dot = next level', 'Gifts add dots & monsters 👾', `Best: Level ${S.best || 1}`];
+const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = +25 dots`, 'Follow = 🛡️ 10s shield', 'Eat every dot = next level', 'Rose = 🔵 power up', 'Gifts add dots & monsters 👾', `Best: Level ${S.best || 1}`];
 function drawHUD() {
   const th = theme(); X.textAlign = 'center'; X.textBaseline = 'middle';
   X.font = `900 70px ${FONT}`; outlined('CHOMP MAZE', W / 2, 200, '#a9d46e', '#22351a', 14);
