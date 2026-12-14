@@ -17,8 +17,8 @@
    Dots never run out: eaten spots slowly grow dots back (it stops near the end so a level can still be cleared).
    Free actions: comment = Chompy runs faster · every 100 likes = +25 dots · follow (first time) = 10 s shield
    Gifts (labels for TikTok's Viewer Wishes, max 20 chars):
-     Rose "Power Up" (helps) · GG "+50 Dots" · Finger Heart "3 Monsters" · Rosa "Refill Dots" · Doughnut "10 Monsters"
-     Fire / Ice Cream Cone = like GG. Any other gift = power up. Combos multiply (5 GG = 250 dots).
+     Rose "Power Up" (helps) · GG "3 Monsters" · Finger Heart "+100 Dots" · Rosa "Refill Dots" · Doughnut "10 Monsters"
+     Fire / Ice Cream Cone = like GG. Any other gift = power up. Combos multiply (5 GG = 15 monsters).
    Gift monsters carry the sender's name and stay until the level is cleared (they're meant to ruin the run). Host !calm removes them.
    Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds.
    Events come from TikFinity (ws://localhost:21213).
@@ -288,10 +288,10 @@ function sendMonsters(u, c) {
 }
 const GIFTS = [
   { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); for (let i = 0; i < Math.min(c, 5); i++) addPellet(); say(`🌹 @${nm(u)}: POWER UP!`, '#9fd8e8'); } },
-  { re: /^gg$|^fire$|flame heart|^flame$|ice cream/, go: (u, c) => { credit(u, 3 * c); const k = addDots(50 * c); sfx.life(); say(`🎮 @${nm(u)} added ${k} dots!`, '#e6dcc4'); } },
+  { re: /^gg$|^fire$|flame heart|^flame$|ice cream/, go: (u, c) => { credit(u, 3 * c); sendMonsters(u, 3 * c); } },
   { re: /^rosa$/, go: (u, c) => { credit(u, 50 * c); refillDots(); say(`🌷 @${nm(u)} refilled the whole maze! Eat it all again!`, '#ffc6e2'); } },
   { re: /doughnut|donut/, go: (u, c) => { credit(u, 150 * c); sendMonsters(u, 10 * c); } },
-  { re: /finger heart/, go: (u, c) => { credit(u, 5 * c); sendMonsters(u, 3 * c); } },
+  { re: /finger heart/, go: (u, c) => { credit(u, 5 * c); const k = addDots(100 * c); sfx.life(); say(`💗 @${nm(u)} added ${k} dots!`, '#e6dcc4'); } },
 ];
 function onGift(u, name, coins, count, gid) {
   const n = String(name || '').trim().toLowerCase(); let g = GIFTS.find(G => G.re.test(n));
@@ -380,8 +380,8 @@ function drawHUD() {
   X.textAlign = 'center'; outlined(`${dotsLeft + (S.pend || 0)} dots left`, W / 2, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   X.textAlign = 'right'; outlined(`💀 ${S.deaths || 0}`, bx + bw - 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   /* row 1: free actions + Finger Heart · row 2: the other 4 gifts */
-  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '+25 dots'], ['➕ Follow', '🛡️ Shield'], ['', '3 Monsters', 'fingerheart'],
-                 ['', 'Power Up', 'rose'], ['', '+50 dots', 'gg'], ['', 'Refill dots', 'rosa'], ['', '10 Monsters', 'doughnut']];
+  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '+25 dots'], ['➕ Follow', '🛡️ Shield'], ['', '+100 dots', 'fingerheart'],
+                 ['', 'Power Up', 'rose'], ['', '3 Monsters', 'gg'], ['', 'Refill dots', 'rosa'], ['', '10 Monsters', 'doughnut']];
   const ch = 54, gx = 8, gy = 10;
   chips.forEach((c, i) => {
     const row = i < 4 ? 0 : 1, col = row ? i - 4 : i, per = 4, cw = (940 - gx * (per - 1)) / per;
@@ -528,15 +528,39 @@ function handle(msg) {
   if (ev === 'like') return onLike(userOf(d), Number(d.likeCount || d.count || 1));
   if (ev === 'follow') return onFollow(userOf(d));
   if (ev === 'social') { const s = String(d.displayType || d.label || ''); if (/follow/i.test(s)) return onFollow(userOf(d)); }
-  if (ev === 'gift') {
-    const gd = d.giftDetails || {}, gg = d.gift || {}, ext = d.extendedGiftInfo || {};
-    const type = Number(d.giftType ?? gd.giftType ?? gg.gift_type ?? ext.type ?? 0), end = d.repeatEnd ?? gg.repeat_end;
-    if (type === 1 && (end === false || end === 0)) return;
-    const n = Math.max(1, Number(d.repeatCount || gg.repeat_count || 1)), dia = Number(d.diamondCount || gd.diamondCount || gg.diamond_count || ext.diamond_count || 1);
-    const name = d.giftName || gd.giftName || gg.name || ext.name || String(d.describe || '').replace(/^sent\s+/i, '') || ''; lastGift = `${name || '?'} x${n}`;
-    return onGift(userOf(d), name, dia, n, d.giftId || gg.gift_id || gd.giftId || gd.id);
-  }
+  if (ev === 'gift') return onGiftEvent(d);
 }
+/* ---------------- gift sensing ----------------
+   TikFinity passes TikTok gift events through (TikTok-LIVE-Connector style, old and new layouts).
+   Combo gifts (giftType 1) send an event for every tap (repeatEnd false) and one final event (repeatEnd true):
+   the gift counts ONCE, at the end, with the final repeatCount. If the final event never arrives
+   (connection hiccup), the combo still counts after 4 s of silence. Duplicate final events are ignored. */
+const streaks = new Map(), doneGifts = new Map();
+function giftInfo(d) {
+  const gd = d.giftDetails || {}, gg = d.gift || {}, ext = d.extendedGiftInfo || {}, u = userOf(d);
+  const name = String(d.giftName || gd.giftName || gg.name || ext.name || String(d.describe || '').replace(/^sent\s+/i, '') || '').trim();
+  const gid = d.giftId ?? gg.gift_id ?? gd.giftId ?? gd.id ?? '';
+  const typeRaw = d.giftType ?? gd.giftType ?? gg.gift_type ?? ext.type, type = typeRaw == null ? 0 : Number(typeRaw);
+  const endRaw = d.repeatEnd ?? gg.repeat_end, end = endRaw === true || endRaw === 1 || endRaw === '1' || endRaw === 'true';
+  const pending = endRaw === false || endRaw === 0 || endRaw === '0' || endRaw === 'false';
+  return { u, name, gid, type, end, pending, n: Math.max(1, Number(d.repeatCount ?? gg.repeat_count ?? 1) || 1),
+           dia: Number(d.diamondCount ?? gd.diamondCount ?? gg.diamond_count ?? ext.diamond_count ?? 1) || 1,
+           key: `${u.id}|${gid || name}|${d.groupId ?? gg.group_id ?? ''}`, tx: d.transactionId || d.msgId || d.logId || '' };
+}
+function applyGift(g, combo) {
+  /* same event twice: same transaction id, or the same combo ending again within 0.5 s */
+  const k = g.tx ? 'tx' + g.tx : combo ? `${g.key}|${g.n}` : '', win = g.tx ? 30 : 0.5;
+  if (k) { if (doneGifts.has(k) && T - doneGifts.get(k) < win) return; doneGifts.set(k, T); }
+  lastGift = `${g.name || '?'} x${g.n}${g.gid ? ' (id ' + g.gid + ')' : ''}`; onGift(g.u, g.name, g.dia, g.n, g.gid);
+}
+function onGiftEvent(d) {
+  const g = giftInfo(d);
+  const combo = g.type === 1 || (!g.type && g.pending);
+  if (combo && g.pending) { streaks.set(g.key, Object.assign(g, { at: T })); return; }
+  if (combo) { const st = streaks.get(g.key); if (st) { g.n = Math.max(g.n, st.n); streaks.delete(g.key); } }
+  applyGift(g, combo);
+}
+setInterval(() => { for (const [k, st] of streaks) if (T - st.at > 4) { streaks.delete(k); applyGift(st, true); } for (const [k, t] of doneGifts) if (T - t > 30) doneGifts.delete(k); }, 1000);
 function connect() {
   try { sock = new WebSocket(WS_URL); } catch (e) { wsState = 'error'; return setTimeout(connect, 3000); }
   sock.onopen = () => { wsState = 'connected'; };
