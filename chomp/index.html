@@ -14,10 +14,11 @@
 <script>
 /* Chomp Maze: a TikTok LIVE game. Chompy runs the maze on its own, eating every dot while spiky monsters chase it.
    Eat every dot = next level (bigger maze, more monsters). Caught = lose a heart. No hearts = game over, back to level 1.
+   Dots never run out: eaten spots slowly grow dots back (it stops near the end so a level can still be cleared).
    Viewers help:  comment = Chompy runs faster · every 100 likes = power pellet · follow = extra heart · share = power pellet
-   Gifts (labels for TikTok's Viewer Wishes, max 20 chars):
-     Rose "Power Pellet" · GG "Send a Monster" · Finger Heart "Extra Life" · Doughnut "Mega Chomp"
-     Fire / Ice Cream Cone also send a monster. Any other gift = power pellet.
+   Gifts make it harder (labels for TikTok's Viewer Wishes, max 20 chars):
+     Rose "+25 Dots" · GG "3 Monsters" · Rosa "Refill the Maze" · Doughnut "10 Monsters"
+     Gift monsters carry the sender's name and leave after 60 s. Fire / Ice Cream Cone = like GG. Any other gift = power pellet.
    Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds.
    Events come from TikFinity (ws://localhost:21213).
    Options: ?host=a,b ?debug=1 ?demo=1 ?reset=1 ?sound=0 ?vol=0.6 ?speed=5 ?likes=100 ?maxsize=23 ?ws=url */
@@ -31,10 +32,10 @@ const SOUND = Q.get('sound') !== '0', VOL = clamp(Number(Q.get('vol') || 0.6), 0
 const BASE_SPEED = clamp(Number(Q.get('speed') || 5), 1, 15), LIKES_PER = Math.max(1, Number(Q.get('likes') || 100));
 const MAXN = Math.max(9, Math.min(31, (Number(Q.get('maxsize') || 23) | 1)));
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-const MX = 70, MY = 515, MS = 940, START_LIVES = 3, MAX_LIVES = 9, POWER_S = 7;
+const MX = 70, MY = 515, MS = 940, START_LIVES = 5, MAX_LIVES = 9, POWER_S = 7, MAX_MONS = 30, GIFT_MON_S = 60;
 const sizeOf = (lv) => Math.min(MAXN, 11 + 2 * (lv - 1));
 const monCount = (lv) => Math.min(6, lv + 1);
-const monSpeed = (lv) => Math.min(5.5, 4.3 + 0.2 * (lv - 1));
+const monSpeed = (lv) => Math.min(5.4, 4.0 + 0.2 * (lv - 1));
 let T = 0;
 
 /* each level gets its own neon look */
@@ -49,12 +50,13 @@ const THEMES = [
 ];
 const MON_COLS = ['#ff4d6d', '#ff9f1c', '#c77dff', '#ff70a6', '#ffd60a', '#ff6b35', '#e056fd', '#f15bb5'];
 const theme = () => THEMES[(S.level - 1) % THEMES.length];
+const ICONS = {}; for (const k of ['rose', 'gg', 'rosa', 'doughnut']) { ICONS[k] = new Image(); ICONS[k].src = 'icons/' + k + '.png'; }
 
 /* ---------------- state ---------------- */
 const SAVE = 'nyk-chomp-maze-v1';
 let S = { level: 1, seed: (Math.random() * 1e9) | 0, lives: START_LIVES, best: 1, help: {}, followed: [], likeAcc: 0, dots: '' };
 try { if (Q.get('reset') === '1') localStorage.removeItem(SAVE); const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.level) S = Object.assign(S, s); } catch (e) {}
-let M = null, dots = null, dotsLeft = 0, dotsTotal = 0, P = null, mons = [];
+let M = null, dots = null, eatenAt = null, dotsLeft = 0, dotsTotal = 0, P = null, mons = [], regrowT = 0;
 let powerUntil = 0, boostUntil = 0, readyUntil = 0, levelUp = null, gameOver = null, flash = 0, shake = 0, popup = null, nextPopup = rnd(480, 600), helpSay = 0;
 const fx = [], floats = [], toasts = [], seenUser = new Set(), lastShare = new Map(), imgs = new Map();
 function avatar(url) { if (!url) return null; if (imgs.has(url)) return imgs.get(url); const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = url; imgs.set(url, im); return im; }
@@ -132,8 +134,9 @@ function advance(e, sp, dt, arrive, choose) {
 }
 const active = (m) => T >= m.goneUntil;
 function newMonster(name, by) {
-  const corner = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[mons.length % 2];
-  const m = Object.assign(mover(corner), { col: name ? MON_COLS[hash(name) % MON_COLS.length] : MON_COLS[mons.length % MON_COLS.length], name: name || '', smart: name ? 0.9 : rnd(0.6, 0.75) + Math.min(0.2, S.level * 0.03), scared: false, goneUntil: 0, born: T, wob: rnd(0, 6) });
+  let corner = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[mons.length % 2];
+  if (name) { const far = []; for (let c = 0; c < M.n * M.n; c++) if (cdist(c, P.c) >= Math.max(6, M.n >> 1)) far.push(c); if (far.length) corner = pick(far); }
+  const m = Object.assign(mover(corner), { col: name ? MON_COLS[hash(name) % MON_COLS.length] : MON_COLS[mons.length % MON_COLS.length], name: name || '', smart: name ? 0.8 : rnd(0.5, 0.62) + Math.min(0.2, S.level * 0.03), scared: false, goneUntil: 0, born: T, wob: rnd(0, 6), until: name ? T + GIFT_MON_S : 0 });
   m.next = monChoose(m); return m;
 }
 function monChoose(m) {
@@ -157,7 +160,7 @@ function chompChoose() {
   return best;
 }
 function chompArrive() {
-  const c = P.c, v = dots[c]; if (!v) return; dots[c] = 0; const [x, y] = ctr(c);
+  const c = P.c, v = dots[c]; if (eatenAt) eatenAt[c] = T; if (!v) return; dots[c] = 0; const [x, y] = ctr(c);
   if (v === 1) { dotsLeft--; sfx.dot(); if (Math.random() < 0.35) fx.push({ k: 'p', x, y, vx: rnd(-80, 80), vy: rnd(-120, 0), life: 0.4, t: T, col: '#fff2c8', r: 3 }); }
   else { startPower(); fx.push({ k: 'ring', x, y, t: T, r: 160, col: '#7fe8ff' }); }
   if (dotsLeft <= 0 && !levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); }
@@ -165,16 +168,33 @@ function chompArrive() {
 
 /* ---------------- game flow ---------------- */
 function fillDots() {
-  const n = M.n; dots = new Uint8Array(n * n).fill(1); dots[M.start] = 0;
+  const n = M.n; dots = new Uint8Array(n * n).fill(1); dots[M.start] = 0; eatenAt = new Float32Array(n * n).fill(-999);
   const cs = M.corners.slice().sort(() => Math.random() - 0.5); dots[cs[0]] = 2; dots[cs[1]] = 2;
   countDots(); dotsTotal = dotsLeft;
+}
+/* unlimited dots: spots eaten 40+ s ago grow a dot back; stops when under 10% are left so the level can be finished */
+function regrow() {
+  if (T - regrowT < 2.5) return; regrowT = T; if (dotsLeft < dots.length * 0.1) return;
+  const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && T - eatenAt[c] > 40 && cdist(c, P.c) > 2) pool.push(c);
+  if (!pool.length) return; const c = pick(pool); dots[c] = 1; dotsLeft++; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 26, col: '#ffeec8', life: 0.5 });
+}
+function addDots(n) {
+  const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && c !== P.c) pool.push(c);
+  pool.sort(() => Math.random() - 0.5); const k = Math.min(n, pool.length);
+  for (let i = 0; i < k; i++) { const c = pool[i]; dots[c] = 1; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T + i * 0.02, r: 30, col: '#ffeec8', life: 0.6 }); }
+  dotsLeft += k; dotsTotal = Math.max(dotsTotal, dotsLeft); return k;
+}
+function refillDots() {
+  let k = 0; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && c !== P.c) { dots[c] = 1; k++; }
+  dotsLeft += k; dotsTotal = Math.max(dotsTotal, dotsLeft); flash = 0.35; sfx.monster(); return k;
 }
 function countDots() { dotsLeft = 0; for (let i = 0; i < dots.length; i++) if (dots[i] === 1) dotsLeft++; }
 function spawnPlayers() {
   P = Object.assign(mover(M.start), { alive: true, inv: T + 2.5, dir: [1, 0], deadT: 0, megaT: -9 });
-  const named = mons.filter(m => m.name).map(m => m.name); mons = [];
+  /* after Chompy gets caught, gift monsters leave, so one big gift costs a heart, not the whole game */
+  const named = []; mons = [];
   for (let i = 0; i < monCount(S.level); i++) mons.push(newMonster());
-  for (const nm of named) mons.push(newMonster(nm));
+  for (const [who, until] of named) { const m = newMonster(who); m.until = until; mons.push(m); }
   readyUntil = T + 2; powerUntil = 0; P.next = chompChoose();
 }
 function startLevel(lv) {
@@ -246,20 +266,20 @@ function addLife(u, n, why) { const before = S.lives; S.lives = Math.min(MAX_LIV
 function onFollow(u) { if (S.followed.includes(u.id)) return; S.followed.push(u.id); if (S.followed.length > 3000) S.followed.splice(0, 500); credit(u, 10); addLife(u, 1, '➕'); }
 function onShare(u) { const l = lastShare.get(u.id); if (l != null && T - l < 60) return; lastShare.set(u.id, T); credit(u, 5); addPellet(); say(`🔁 @${nm(u)} shared: power pellet!`, '#c8f0ff'); }
 function sendMonsters(u, c) {
-  let k = 0; for (let i = 0; i < Math.min(c, 4) && mons.length < 12; i++, k++) { const m = newMonster(nm(u)); mons.push(m); const [x, y] = pos(m); fx.push({ k: 'ring', x, y, t: T, r: 120, col: m.col }); }
-  sfx.monster(); say(`👾 @${nm(u)} sent ${k > 1 ? k + ' monsters' : 'a monster'}!`, '#ffb36b');
+  let k = 0; for (let i = 0; i < c && mons.length < MAX_MONS; i++, k++) { const m = newMonster(nm(u)); mons.push(m); const [x, y] = pos(m); fx.push({ k: 'ring', x, y, t: T, r: 120, col: m.col }); }
+  sfx.monster(); say(k ? `👾 @${nm(u)} sent ${k > 1 ? k + ' monsters' : 'a monster'}!` : `👾 @${nm(u)}: the maze is full of monsters!`, '#ffb36b');
 }
 const GIFTS = [
-  { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); for (let i = 0; i < Math.min(c, 5); i++) addPellet(); say(`🌹 @${nm(u)} dropped a power pellet!`, '#9ff0ff'); } },
-  { re: /^gg$|^fire$|flame heart|^flame$|ice cream/, go: (u, c) => sendMonsters(u, c) },
-  { re: /finger heart/, go: (u, c) => { credit(u, 25 * c); addLife(u, c, '💗'); } },
-  { re: /doughnut|donut/, go: (u, c) => { credit(u, 150 * c); mega(nm(u)); } },
+  { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); const k = addDots(25 * c); sfx.life(); say(`🌹 @${nm(u)} added ${k} dots!`, '#ffeec8'); } },
+  { re: /^gg$|^fire$|flame heart|^flame$|ice cream/, go: (u, c) => { credit(u, 3 * c); sendMonsters(u, 3 * c); } },
+  { re: /^rosa$/, go: (u, c) => { credit(u, 50 * c); refillDots(); say(`🌷 @${nm(u)} refilled the whole maze! Eat it all again!`, '#ffc6e2'); } },
+  { re: /doughnut|donut/, go: (u, c) => { credit(u, 150 * c); sendMonsters(u, 10 * c); } },
 ];
 function onGift(u, name, coins, count, gid) {
   const n = String(name || '').trim().toLowerCase(); let g = GIFTS.find(G => G.re.test(n));
   if (!g && Number(gid) === 5655) g = GIFTS[0];
   if (!g && (!n || n === 'gift') && coins <= 1) g = GIFTS[1];
-  if (!g) g = GIFTS[0];
+  if (!g) { credit(u, coins); addPellet(); return say(`🎁 @${nm(u)} dropped a power pellet!`, '#9ff0ff'); }
   g.go(u, Math.max(1, count));
 }
 
@@ -267,7 +287,7 @@ function onGift(u, name, coins, count, gid) {
 const HU = { id: 'Host', nick: 'Host' };
 function host(text) {
   const p = text.trim().toLowerCase().replace(/^!+/, '').split(/\s+/), c = p[0], a = Number(p[1]);
-  const gift = { rose: 'Rose', gg: 'GG', fire: 'Fire', icecream: 'Ice Cream Cone', finger: 'Finger Heart', doughnut: 'Doughnut', donut: 'Doughnut' }[c];
+  const gift = { rose: 'Rose', gg: 'GG', fire: 'Fire', icecream: 'Ice Cream Cone', rosa: 'Rosa', doughnut: 'Doughnut', donut: 'Doughnut' }[c];
   if (gift) return onGift(HU, gift, 1, a > 0 ? Math.min(a, 10) : 1);
   if (c === 'reset') { S.help = {}; S.lives = START_LIVES; gameOver = null; levelUp = null; startLevel(1); say('🔄 New game!'); }
   else if (c === 'maze') { startLevel(S.level); say('🌀 New maze!'); }
@@ -289,7 +309,7 @@ function save() {
 }
 setInterval(save, 5000);
 M = makeMaze(S.seed, S.level);
-if (S.dots && S.dots.length === M.n * M.n) { dots = Uint8Array.from(S.dots, ch => ch.charCodeAt(0) - 48); countDots(); dotsTotal = M.n * M.n - 1; if (!dotsLeft) fillDots(); } else fillDots();
+if (S.dots && S.dots.length === M.n * M.n) { dots = Uint8Array.from(S.dots, ch => ch.charCodeAt(0) - 48); eatenAt = new Float32Array(M.n * M.n).fill(-999); countDots(); dotsTotal = M.n * M.n - 1; if (!dotsLeft) fillDots(); } else fillDots();
 if (S.lives <= 0) S.lives = START_LIVES;
 spawnPlayers();
 
@@ -302,6 +322,8 @@ function tick(dt) {
   else if (!P.alive) { if (T - P.deadT > 1.6) { if (S.lives <= 0) { gameOver = { t: T, level: S.level }; sfx.over(); } else spawnPlayers(); } }
   else if (T >= readyUntil) {
     if (T >= powerUntil) for (const m of mons) m.scared = false;
+    regrow();
+    for (let i = mons.length - 1; i >= 0; i--) { const m = mons[i]; if (m.until && T > m.until) { if (active(m)) { const [x, y] = pos(m); for (let k = 0; k < 14; k++) fx.push({ k: 'p', x, y, vx: rnd(-160, 160), vy: rnd(-200, 40), life: 0.6, t: T, col: m.col, r: rnd(3, 6) }); } mons.splice(i, 1); } }
     for (const m of mons) {
       if (!active(m)) continue;
       if (m.gone) { m.gone = false; const cn = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[0]; Object.assign(m, mover(cn), { scared: false, born: T }); m.next = monChoose(m); }
@@ -313,7 +335,7 @@ function tick(dt) {
     if (P.alive && !levelUp) {
       const [px, py] = pos(P);
       for (const m of mons) { if (!active(m)) continue; const [mx, my] = pos(m); const d = Math.hypot(mx - px, my - py);
-        if (d < M.cs * 0.62) { if (m.scared) eatMonster(m); else if (T >= P.inv) { caught(); break; } }
+        if (d < M.cs * 0.62) { if (m.scared) eatMonster(m); else if (T >= P.inv && T - m.born > 1.5) { caught(); break; } }
         else if (!m.scared && d < M.cs * 2.2 && T - helpSay > 12 && T >= P.inv) { helpSay = T; P.sayT = T; } }
     }
   }
@@ -327,7 +349,7 @@ function rr(x, y, w, h, r) { X.beginPath(); X.moveTo(x + r, y); X.arcTo(x + w, y
 function fitText(t, max, size, weight = 800) { let s = size; X.font = `${weight} ${s}px ${FONT}`; while (X.measureText(t).width > max && s > 12) { s -= 1; X.font = `${weight} ${s}px ${FONT}`; } }
 function outlined(t, x, y, fill, stroke, lw) { X.lineJoin = 'round'; X.strokeStyle = stroke; X.lineWidth = lw; X.strokeText(t, x, y); X.fillStyle = fill; X.fillText(t, x, y); }
 function drawBG() { const th = theme(), g = X.createLinearGradient(0, 0, 0, H); g.addColorStop(0, th.bg); g.addColorStop(0.5, th.floor); g.addColorStop(1, th.bg); X.fillStyle = g; X.fillRect(-60, -60, W + 120, H + 120); }
-const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = 🔵 power pellet`, 'Follow = ❤️ extra heart', 'Eat every dot = next level', `Best: Level ${S.best || 1}`];
+const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = 🔵 power pellet`, 'Follow = ❤️ extra heart', 'Eat every dot = next level', 'Gifts add dots & monsters 👾', `Best: Level ${S.best || 1}`];
 function drawHUD() {
   const th = theme(); X.textAlign = 'center'; X.textBaseline = 'middle';
   X.font = `900 70px ${FONT}`; outlined('CHOMP MAZE', W / 2, 200, '#b6f03c', '#1d3a05', 14);
@@ -339,12 +361,14 @@ function drawHUD() {
   X.textAlign = 'center'; outlined(`${dotsLeft} dots left`, W / 2, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   X.textAlign = 'right'; outlined(`❤️ ${S.lives}`, bx + bw - 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '🔵 Power'], ['➕ Follow', '❤️ Heart'], ['🔁 Share', '🔵 Power'],
-                 ['🌹 Rose', '🔵 Power'], ['GG', '👾 Monster'], ['💗 Finger Heart', '❤️ Heart'], ['🍩 Doughnut', '💥 Mega']];
+                 ['Rose', '+25 dots', 'rose'], ['GG', '👾 x3', 'gg'], ['Rosa', '🔄 Refill', 'rosa'], ['Doughnut', '👾 x10', 'doughnut']];
   const cw = 229, ch = 54, gx = 8, gy = 10;
   chips.forEach((c, i) => {
     const x = 70 + (i % 4) * (cw + gx), y = 352 + Math.floor(i / 4) * (ch + gy), gift = i >= 4; rr(x, y, cw, ch, 12);
     X.fillStyle = gift ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.4)'; X.fill(); X.strokeStyle = gift ? 'rgba(255,225,74,0.55)' : 'rgba(255,255,255,0.14)'; X.lineWidth = gift ? 3 : 2; X.stroke();
-    const t = `${c[0]} = ${c[1]}`; X.textAlign = 'center'; fitText(t, cw - 16, 27); X.fillStyle = '#fff'; X.fillText(t, x + cw / 2, y + ch / 2 + 1);
+    const t = `${c[0]} = ${c[1]}`, ic = c[2] && ICONS[c[2]];
+    if (ic && ic.complete && ic.naturalWidth) { X.drawImage(ic, x + 6, y + 3, ch - 6, ch - 6); X.textAlign = 'center'; fitText(t, cw - ch - 8, 26); X.fillStyle = '#fff'; X.fillText(t, x + ch + (cw - ch) / 2, y + ch / 2 + 1); }
+    else { X.textAlign = 'center'; fitText(t, cw - 16, 27); X.fillStyle = '#fff'; X.fillText(t, x + cw / 2, y + ch / 2 + 1); }
   });
 }
 function drawMaze() {
@@ -502,13 +526,13 @@ connect();
 /* ---------------- test keys + demo ---------------- */
 const NAMES = ['mika', 'jay', 'ellie', 'noodle', 'sam', 'pixel', 'ria', 'tom', 'zoe', 'leo', 'kai', 'luna', 'ben', 'ivy', 'max', 'nori', 'yuki', 'dani', 'rex', 'coco'];
 const fakeU = () => { const n = pick(NAMES) + pick(['', '_22', 'x', '99', '.gg', '07']); return { id: n, nick: n }; };
-const GIFT_KEYS = [['Rose', 1], ['GG', 1], ['Finger Heart', 5], ['Doughnut', 30], ['Fire', 1], ['Ice Cream Cone', 1]];
+const GIFT_KEYS = [['Rose', 1], ['GG', 1], ['Rosa', 10], ['Doughnut', 30], ['Fire', 1], ['Ice Cream Cone', 1]];
 window.addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); ac();
   if ('123456'.includes(k)) { const g = GIFT_KEYS[+k - 1]; onGift(fakeU(), g[0], g[1], 1); }
   else if (k === 'c') onComment(fakeU(), 'go go'); else if (k === 'j') for (let i = 0; i < 5; i++) onComment(fakeU(), 'run!');
   else if (k === 'l') onLike(fakeU(), 50); else if (k === 'f') onFollow(fakeU()); else if (k === 's') onShare(fakeU());
   else if (k === 'p') host('!power'); else if (k === 'm') host('!monster'); else if (k === 'u') host('!level'); else if (k === 'n') host('!maze'); else if (k === 'r') host('!reset'); else if (k === 'o') host('!popup'); });
-if (DEMO) setInterval(() => { const r = Math.random(); if (r < 0.6) onComment(fakeU(), 'go'); else if (r < 0.88) onLike(fakeU(), 25); else if (r < 0.96) onGift(fakeU(), pick(['Rose', 'Rose', 'GG', 'Finger Heart']), 1, 1); else onFollow(fakeU()); }, 1000);
+if (DEMO) setInterval(() => { const r = Math.random(); if (r < 0.6) onComment(fakeU(), 'go'); else if (r < 0.88) onLike(fakeU(), 25); else if (r < 0.96) onGift(fakeU(), pick(['Rose', 'Rose', 'GG', 'Rosa']), 1, 1); else onFollow(fakeU()); }, 1000);
 
 /* ---------------- loop ---------------- */
 let last = performance.now();
