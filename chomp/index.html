@@ -15,7 +15,7 @@
 /* Chomp Maze: a TikTok LIVE game. Chompy runs the maze on its own, eating every dot while spiky monsters chase it.
    Eat every dot = next level (bigger maze, more monsters). No hearts: caught = respawn at the start, frozen 3 s (💀 counts deaths).
    Dots never run out: eaten spots slowly grow dots back (it stops near the end so a level can still be cleared).
-   Viewers help:  comment = Chompy runs faster · every 100 likes = power pellet · follow = 10 s shield · share = power pellet
+   Viewers help:  comment = Chompy runs faster · every 100 likes = +25 dots · follow = 10 s shield · share = power pellet
    Gifts make it harder (labels for TikTok's Viewer Wishes, max 20 chars):
      Rose "+25 Dots" · GG "3 Monsters" · Rosa "Refill the Maze" · Doughnut "10 Monsters"
      Gift monsters carry the sender's name and stay until the level is cleared (they're meant to ruin the run). Host !calm removes them. Fire / Ice Cream Cone = like GG. Any other gift = power pellet.
@@ -55,7 +55,7 @@ const ICONS = {}; for (const k of ['rose', 'gg', 'rosa', 'doughnut']) { ICONS[k]
 
 /* ---------------- state ---------------- */
 const SAVE = 'nyk-chomp-maze-v1';
-let S = { level: 1, seed: (Math.random() * 1e9) | 0, deaths: 0, best: 1, help: {}, followed: [], likeAcc: 0, dots: '' };
+let S = { level: 1, seed: (Math.random() * 1e9) | 0, deaths: 0, pend: 0, best: 1, help: {}, followed: [], likeAcc: 0, dots: '' };
 try { if (Q.get('reset') === '1') localStorage.removeItem(SAVE); const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.level) S = Object.assign(S, s); } catch (e) {}
 let M = null, dots = null, eatenAt = null, dotsLeft = 0, dotsTotal = 0, P = null, mons = [], regrowT = 0;
 let powerUntil = 0, boostUntil = 0, readyUntil = 0, levelUp = null, flash = 0, shake = 0, popup = null, nextPopup = rnd(480, 600), helpSay = 0;
@@ -167,7 +167,7 @@ function chompArrive() {
   const c = P.c, v = dots[c]; if (eatenAt) eatenAt[c] = T; if (!v) return; dots[c] = 0; const [x, y] = ctr(c);
   if (v === 1) { dotsLeft--; sfx.dot(); if (Math.random() < 0.35) fx.push({ k: 'p', x, y, vx: rnd(-80, 80), vy: rnd(-120, 0), life: 0.4, t: T, col: '#fff2c8', r: 3 }); }
   else { startPower(); fx.push({ k: 'ring', x, y, t: T, r: 160, col: '#7fe8ff' }); }
-  if (dotsLeft <= 0 && !levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); }
+  if (dotsLeft <= 0 && !(S.pend > 0) && !levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); }
 }
 
 /* ---------------- game flow ---------------- */
@@ -182,11 +182,18 @@ function regrow() {
   const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && T - eatenAt[c] > 40 && cdist(c, P.c) > 2) pool.push(c);
   if (!pool.length) return; const c = pick(pool); dots[c] = 1; dotsLeft++; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 26, col: '#ffeec8', life: 0.5 });
 }
+/* adds n dots: empty spots get them right away, the rest wait (S.pend) and pop up as soon as Chompy clears space */
 function addDots(n) {
   const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && c !== P.c) pool.push(c);
   pool.sort(() => Math.random() - 0.5); const k = Math.min(n, pool.length);
   for (let i = 0; i < k; i++) { const c = pool[i]; dots[c] = 1; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T + i * 0.02, r: 30, col: '#ffeec8', life: 0.6 }); }
-  dotsLeft += k; dotsTotal = Math.max(dotsTotal, dotsLeft); return k;
+  dotsLeft += k; S.pend = (S.pend || 0) + (n - k); dotsTotal = Math.max(dotsTotal, dotsLeft + S.pend); return n;
+}
+let pendT = 0;
+function placePending() {
+  if (!(S.pend > 0) || T - pendT < 0.15) return; pendT = T;
+  const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && cdist(c, P.c) >= 2) pool.push(c);
+  for (let i = 0; i < 4 && S.pend > 0 && pool.length; i++) { const c = pool.splice(Math.random() * pool.length | 0, 1)[0]; dots[c] = 1; dotsLeft++; S.pend--; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 30, col: '#ffeec8', life: 0.6 }); }
 }
 function refillDots() {
   let k = 0; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && c !== P.c) { dots[c] = 1; k++; }
@@ -207,7 +214,7 @@ function spawnPlayers() {
   readyUntil = T + 2; powerUntil = 0; P.next = chompChoose();
 }
 function startLevel(lv) {
-  S.level = lv; S.deaths = 0; S.seed = (Math.random() * 1e9) | 0; S.best = Math.max(S.best || 1, lv);
+  S.level = lv; S.deaths = 0; S.pend = 0; S.seed = (Math.random() * 1e9) | 0; S.best = Math.max(S.best || 1, lv);
   M = makeMaze(S.seed, lv); fillDots(); mons = []; spawnPlayers(); save();
 }
 function startPower(by) {
@@ -229,7 +236,7 @@ function mega(by) {
   for (let c = 0; c < dots.length; c++) if (dots[c] === 1 && Math.hypot(c % M.n - px, (c / M.n | 0) - py) <= 3.3) { dots[c] = 0; n++; const [x, y] = ctr(c); fx.push({ k: 'p', x, y, vx: rnd(-200, 200), vy: rnd(-260, 0), life: 0.7, t: T, col: '#ffd34d', r: 4 }); }
   dotsLeft -= n; const [x, y] = pos(P); fx.push({ k: 'ring', x, y, t: T, r: M.cs * 4, col: '#ffd34d' }); shake = 14; startPower();
   say(`🍩 @${by}: MEGA CHOMP! ${n} dots gone`, '#ffe08a');
-  if (dotsLeft <= 0 && !levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); }
+  if (dotsLeft <= 0 && !(S.pend > 0) && !levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); }
 }
 function addPellet() {
   const far = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && c !== P.c && cdist(c, P.c) >= 4) far.push(c);
@@ -269,7 +276,7 @@ function onComment(u, text) {
 }
 function onLike(u, n) {
   S.likeAcc = (S.likeAcc || 0) + n;
-  while (S.likeAcc >= LIKES_PER) { S.likeAcc -= LIKES_PER; addPellet(); credit(u, 3); say(`❤️ ${LIKES_PER} likes: power pellet!`, '#ffc2d4'); }
+  while (S.likeAcc >= LIKES_PER) { S.likeAcc -= LIKES_PER; const k = addDots(25); credit(u, 3); say(`❤️ ${LIKES_PER} likes: +${k} dots!`, '#ffc2d4'); }
 }
 function shield(u, secs) { P.shield = Math.max(P.shield || 0, T) + secs; P.inv = Math.max(P.inv, P.shield); sfx.life(); say(`🛡️ @${nm(u)} gave Chompy a ${secs}s shield!`, '#bfe6ff'); }
 function onFollow(u) { if (S.followed.includes(u.id)) return; S.followed.push(u.id); if (S.followed.length > 3000) S.followed.splice(0, 500); credit(u, 10); shield(u, 10); }
@@ -330,7 +337,7 @@ function tick(dt) {
   else if (T >= readyUntil) {
     if (!P.alive && T - P.deadT > 1.2) respawnChompy();
     if (T >= powerUntil) for (const m of mons) m.scared = false;
-    regrow();
+    regrow(); placePending();
     for (const m of mons) {
       if (!active(m)) continue;
       if (m.gone) { m.gone = false; const cn = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[0]; Object.assign(m, mover(cn), { scared: false, born: T }); m.next = monChoose(m); }
@@ -359,18 +366,18 @@ function rr(x, y, w, h, r) { X.beginPath(); X.moveTo(x + r, y); X.arcTo(x + w, y
 function fitText(t, max, size, weight = 800) { let s = size; X.font = `${weight} ${s}px ${FONT}`; while (X.measureText(t).width > max && s > 12) { s -= 1; X.font = `${weight} ${s}px ${FONT}`; } }
 function outlined(t, x, y, fill, stroke, lw) { X.lineJoin = 'round'; X.strokeStyle = stroke; X.lineWidth = lw; X.strokeText(t, x, y); X.fillStyle = fill; X.fillText(t, x, y); }
 function drawBG() { const th = theme(), g = X.createLinearGradient(0, 0, 0, H); g.addColorStop(0, th.bg); g.addColorStop(0.5, th.floor); g.addColorStop(1, th.bg); X.fillStyle = g; X.fillRect(-60, -60, W + 120, H + 120); }
-const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = 🔵 power pellet`, 'Follow = 🛡️ 10s shield', 'Eat every dot = next level', 'Gifts add dots & monsters 👾', `Best: Level ${S.best || 1}`];
+const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = +25 dots`, 'Follow = 🛡️ 10s shield', 'Eat every dot = next level', 'Gifts add dots & monsters 👾', `Best: Level ${S.best || 1}`];
 function drawHUD() {
   const th = theme(); X.textAlign = 'center'; X.textBaseline = 'middle';
   X.font = `900 70px ${FONT}`; outlined('CHOMP MAZE', W / 2, 200, '#b6f03c', '#1d3a05', 14);
   const hs = HINTS(), hi = Math.floor(T / 6) % hs.length; X.font = `800 30px ${FONT}`; X.globalAlpha = clamp(Math.min(T % 6, 6 - T % 6) * 3); outlined(hs[hi], W / 2, 252, '#ffffff', 'rgba(0,0,0,0.6)', 6); X.globalAlpha = 1;
-  const bx = 70, by = 278, bw = 940, bh = 52, pr = clamp(1 - dotsLeft / Math.max(1, dotsTotal));
+  const bx = 70, by = 278, bw = 940, bh = 52, pr = clamp(1 - (dotsLeft + (S.pend || 0)) / Math.max(1, dotsTotal));
   rr(bx, by, bw, bh, 26); X.fillStyle = 'rgba(0,0,0,0.55)'; X.fill();
   if (pr > 0) { rr(bx + 4, by + 4, Math.max(44, (bw - 8) * pr), bh - 8, 22); const g = X.createLinearGradient(bx, 0, bx + bw, 0); g.addColorStop(0, th.wall); g.addColorStop(1, th.edge); X.fillStyle = g; X.fill(); }
   X.font = `900 30px ${FONT}`; X.textAlign = 'left'; outlined(`LEVEL ${S.level}`, bx + 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
-  X.textAlign = 'center'; outlined(`${dotsLeft} dots left`, W / 2, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
+  X.textAlign = 'center'; outlined(`${dotsLeft + (S.pend || 0)} dots left`, W / 2, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
   X.textAlign = 'right'; outlined(`💀 ${S.deaths || 0}`, bx + bw - 22, by + bh / 2 + 1, '#fff', 'rgba(0,0,0,0.6)', 6);
-  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '🔵 Power'], ['➕ Follow', '🛡️ Shield'], ['🔁 Share', '🔵 Power'],
+  const chips = [['💬 Comment', '⚡ Faster'], [`❤️ ${Math.floor(S.likeAcc || 0)}/${LIKES_PER} likes`, '+25 dots'], ['➕ Follow', '🛡️ Shield'], ['🔁 Share', '🔵 Power'],
                  ['Rose', '+25 dots', 'rose'], ['GG', '👾 x3', 'gg'], ['Rosa', '🔄 Refill', 'rosa'], ['Doughnut', '👾 x10', 'doughnut']];
   const cw = 229, ch = 54, gx = 8, gy = 10;
   chips.forEach((c, i) => {
