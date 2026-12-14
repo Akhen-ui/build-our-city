@@ -41,15 +41,15 @@ let T = 0;
 
 /* each level gets its own neon look */
 const THEMES = [
-  { bg: '#060d1c', floor: '#0d2445', floor2: '#0c2140', wall: '#2a7dff', edge: '#a8d0ff' },
-  { bg: '#06140b', floor: '#0e2916', floor2: '#0d2614', wall: '#2fc25a', edge: '#b4f7c4' },
-  { bg: '#16061a', floor: '#2a0f2a', floor2: '#270d27', wall: '#ff4fb0', edge: '#ffc6e6' },
-  { bg: '#171006', floor: '#2b1d0b', floor2: '#281b0a', wall: '#ffa31a', edge: '#ffe0a8' },
-  { bg: '#05141b', floor: '#0b2632', floor2: '#0a232e', wall: '#2fd4f0', edge: '#d6f8ff' },
-  { bg: '#0b0620', floor: '#180d36', floor2: '#160c32', wall: '#a066ff', edge: '#e2d0ff' },
-  { bg: '#160505', floor: '#2c0b07', floor2: '#290a06', wall: '#ff5a2a', edge: '#ffc3a8' },
+  { bg: '#0b1220', floor: '#141d2e', floor2: '#131b2b', wall: '#4d6f9f', edge: '#7f9cc4' },
+  { bg: '#0c1510', floor: '#15221a', floor2: '#142018', wall: '#5a8a68', edge: '#8db497' },
+  { bg: '#150f16', floor: '#221a24', floor2: '#201822', wall: '#9a6f8c', edge: '#c29db5' },
+  { bg: '#15110b', floor: '#231d15', floor2: '#211b14', wall: '#a2875a', edge: '#c7b088' },
+  { bg: '#0c1418', floor: '#152227', floor2: '#142025', wall: '#5a909c', edge: '#92bcc5' },
+  { bg: '#110f1b', floor: '#1c182d', floor2: '#1b172b', wall: '#7a6ca8', edge: '#a69bcb' },
+  { bg: '#160e0c', floor: '#251816', floor2: '#231614', wall: '#a07062', edge: '#c69d90' },
 ];
-const MON_COLS = ['#ff4d6d', '#ff9f1c', '#c77dff', '#ff70a6', '#ffd60a', '#ff6b35', '#e056fd', '#f15bb5'];
+const MON_COLS = ['#d9707f', '#d9a05f', '#a68bd0', '#d38cad', '#cdb96a', '#d18a6d', '#b98ccf', '#c97ba3'];
 const theme = () => THEMES[(S.level - 1) % THEMES.length];
 const ICONS = {}; for (const k of ['rose', 'gg', 'rosa', 'doughnut']) { ICONS[k] = new Image(); ICONS[k].src = 'icons/' + k + '.png'; }
 
@@ -99,9 +99,9 @@ function makeMaze(seed, level) {
   }
   const path = () => { g.beginPath(); for (const s of segs) { g.moveTo(ox + s[0] * cs, oy + s[1] * cs); g.lineTo(ox + s[2] * cs, oy + s[3] * cs); } };
   g.lineCap = 'round'; g.lineJoin = 'round';
-  g.save(); g.shadowColor = th.wall; g.shadowBlur = wt * 2.2; g.strokeStyle = th.wall; g.lineWidth = wt; path(); g.stroke(); g.restore();
+  g.save(); g.globalAlpha = 0.35; g.shadowColor = th.wall; g.shadowBlur = wt * 1.2; g.strokeStyle = th.wall; g.lineWidth = wt; path(); g.stroke(); g.restore();
   g.strokeStyle = th.wall; g.lineWidth = wt; path(); g.stroke();
-  g.strokeStyle = th.edge; g.lineWidth = Math.max(1.5, wt * 0.3); path(); g.stroke();
+  g.globalAlpha = 0.5; g.strokeStyle = th.edge; g.lineWidth = Math.max(1.5, wt * 0.25); path(); g.stroke(); g.globalAlpha = 1;
   const ctr = new Float32Array(N * 2);
   for (let i = 0; i < N; i++) { ctr[i * 2] = MX + ox + ((i % w) + 0.5) * cs; ctr[i * 2 + 1] = MY + oy + ((i / w | 0) + 0.5) * cs; }
   const nb = []; for (let c = 0; c < N; c++) { const out = [], x = c % w, y = c / w | 0; for (const d of DIRS) if (open[c] & d[2]) out.push(x + d[0] + (y + d[1]) * w); nb.push(out); }
@@ -180,24 +180,24 @@ function fillDots() {
 function regrow() {
   if (T - regrowT < 2.5) return; regrowT = T; if (dotsLeft < dots.length * 0.1) return;
   const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && T - eatenAt[c] > 40 && cdist(c, P.c) > 2) pool.push(c);
-  if (!pool.length) return; const c = pick(pool); dots[c] = 1; dotsLeft++; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 26, col: '#ffeec8', life: 0.5 });
+  if (!pool.length) return; const c = pick(pool); dots[c] = 1; dotsLeft++; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 26, col: '#e6dcc4', life: 0.5 });
 }
 /* adds n dots: empty spots get them right away, the rest wait (S.pend) and pop up as soon as Chompy clears space */
 function addDots(n) {
   const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && c !== P.c) pool.push(c);
   pool.sort(() => Math.random() - 0.5); const k = Math.min(n, pool.length);
-  for (let i = 0; i < k; i++) { const c = pool[i]; dots[c] = 1; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T + i * 0.02, r: 30, col: '#ffeec8', life: 0.6 }); }
+  for (let i = 0; i < k; i++) { const c = pool[i]; dots[c] = 1; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T + i * 0.02, r: 30, col: '#e6dcc4', life: 0.6 }); }
   dotsLeft += k; S.pend = (S.pend || 0) + (n - k); dotsTotal = Math.max(dotsTotal, dotsLeft + S.pend); return n;
 }
 let pendT = 0;
 function placePending() {
   if (!(S.pend > 0) || T - pendT < 0.15) return; pendT = T;
   const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && cdist(c, P.c) >= 2) pool.push(c);
-  for (let i = 0; i < 4 && S.pend > 0 && pool.length; i++) { const c = pool.splice(Math.random() * pool.length | 0, 1)[0]; dots[c] = 1; dotsLeft++; S.pend--; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 30, col: '#ffeec8', life: 0.6 }); }
+  for (let i = 0; i < 4 && S.pend > 0 && pool.length; i++) { const c = pool.splice(Math.random() * pool.length | 0, 1)[0]; dots[c] = 1; dotsLeft++; S.pend--; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 30, col: '#e6dcc4', life: 0.6 }); }
 }
 function refillDots() {
   let k = 0; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && c !== P.c) { dots[c] = 1; k++; }
-  dotsLeft += k; dotsTotal = Math.max(dotsTotal, dotsLeft); flash = 0.35; sfx.monster(); return k;
+  dotsLeft += k; dotsTotal = Math.max(dotsTotal, dotsLeft); flash = 0.15; sfx.monster(); return k;
 }
 function countDots() { dotsLeft = 0; for (let i = 0; i < dots.length; i++) if (dots[i] === 1) dotsLeft++; }
 /* no hearts: Chompy always comes back at the start, frozen for 3 seconds; monsters keep moving */
@@ -286,7 +286,7 @@ function sendMonsters(u, c) {
   sfx.monster(); say(k ? `👾 @${nm(u)} sent ${k > 1 ? k + ' monsters' : 'a monster'}!` : `👾 @${nm(u)}: the maze is full of monsters!`, '#ffb36b');
 }
 const GIFTS = [
-  { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); const k = addDots(25 * c); sfx.life(); say(`🌹 @${nm(u)} added ${k} dots!`, '#ffeec8'); } },
+  { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); const k = addDots(25 * c); sfx.life(); say(`🌹 @${nm(u)} added ${k} dots!`, '#e6dcc4'); } },
   { re: /^gg$|^fire$|flame heart|^flame$|ice cream/, go: (u, c) => { credit(u, 3 * c); sendMonsters(u, 3 * c); } },
   { re: /^rosa$/, go: (u, c) => { credit(u, 50 * c); refillDots(); say(`🌷 @${nm(u)} refilled the whole maze! Eat it all again!`, '#ffc6e2'); } },
   { re: /doughnut|donut/, go: (u, c) => { credit(u, 150 * c); sendMonsters(u, 10 * c); } },
@@ -369,7 +369,7 @@ function drawBG() { const th = theme(), g = X.createLinearGradient(0, 0, 0, H); 
 const HINTS = () => ['Comment = Chompy runs faster ⚡', `Every ${LIKES_PER} likes = +25 dots`, 'Follow = 🛡️ 10s shield', 'Eat every dot = next level', 'Gifts add dots & monsters 👾', `Best: Level ${S.best || 1}`];
 function drawHUD() {
   const th = theme(); X.textAlign = 'center'; X.textBaseline = 'middle';
-  X.font = `900 70px ${FONT}`; outlined('CHOMP MAZE', W / 2, 200, '#b6f03c', '#1d3a05', 14);
+  X.font = `900 70px ${FONT}`; outlined('CHOMP MAZE', W / 2, 200, '#a9d46e', '#22351a', 14);
   const hs = HINTS(), hi = Math.floor(T / 6) % hs.length; X.font = `800 30px ${FONT}`; X.globalAlpha = clamp(Math.min(T % 6, 6 - T % 6) * 3); outlined(hs[hi], W / 2, 252, '#ffffff', 'rgba(0,0,0,0.6)', 6); X.globalAlpha = 1;
   const bx = 70, by = 278, bw = 940, bh = 52, pr = clamp(1 - (dotsLeft + (S.pend || 0)) / Math.max(1, dotsTotal));
   rr(bx, by, bw, bh, 26); X.fillStyle = 'rgba(0,0,0,0.55)'; X.fill();
@@ -382,25 +382,25 @@ function drawHUD() {
   const cw = 229, ch = 54, gx = 8, gy = 10;
   chips.forEach((c, i) => {
     const x = 70 + (i % 4) * (cw + gx), y = 352 + Math.floor(i / 4) * (ch + gy), gift = i >= 4; rr(x, y, cw, ch, 12);
-    X.fillStyle = gift ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.4)'; X.fill(); X.strokeStyle = gift ? 'rgba(255,225,74,0.55)' : 'rgba(255,255,255,0.14)'; X.lineWidth = gift ? 3 : 2; X.stroke();
+    X.fillStyle = gift ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.4)'; X.fill(); X.strokeStyle = gift ? 'rgba(255,225,74,0.3)' : 'rgba(255,255,255,0.14)'; X.lineWidth = gift ? 3 : 2; X.stroke();
     const t = `${c[0]} = ${c[1]}`, ic = c[2] && ICONS[c[2]];
     if (ic && ic.complete && ic.naturalWidth) { X.drawImage(ic, x + 6, y + 3, ch - 6, ch - 6); X.textAlign = 'center'; fitText(t, cw - ch - 8, 26); X.fillStyle = '#fff'; X.fillText(t, x + ch + (cw - ch) / 2, y + ch / 2 + 1); }
     else { X.textAlign = 'center'; fitText(t, cw - 16, 27); X.fillStyle = '#fff'; X.fillText(t, x + cw / 2, y + ch / 2 + 1); }
   });
 }
 function drawMaze() {
-  const th = theme(); X.save(); X.shadowColor = th.wall; X.shadowBlur = 40; rr(MX - 10, MY - 10, MW + 20, MH + 20, 22); X.fillStyle = th.bg; X.fill(); X.restore();
+  const th = theme(); X.save(); X.shadowColor = 'rgba(0,0,0,0.6)'; X.shadowBlur = 24; rr(MX - 10, MY - 10, MW + 20, MH + 20, 22); X.fillStyle = th.bg; X.fill(); X.restore();
   X.save(); rr(MX, MY, MW, MH, 14); X.clip(); X.drawImage(M.img, MX, MY); X.restore();
-  rr(MX - 10, MY - 10, MW + 20, MH + 20, 22); X.strokeStyle = th.wall; X.lineWidth = 4; X.stroke();
+  rr(MX - 10, MY - 10, MW + 20, MH + 20, 22); X.strokeStyle = th.wall; X.globalAlpha = 0.6; X.lineWidth = 3; X.stroke(); X.globalAlpha = 1;
 }
 function drawDots() {
   const r = Math.max(3, M.cs * 0.09), pr = M.cs * 0.24, k = (Math.sin(T * 6) + 1) / 2;
-  X.fillStyle = '#ffeec8';
+  X.fillStyle = '#e6dcc4';
   for (let c = 0; c < dots.length; c++) if (dots[c] === 1) { const [x, y] = ctr(c); X.beginPath(); X.arc(x, y, r, 0, 7); X.fill(); }
   for (let c = 0; c < dots.length; c++) if (dots[c] === 2) {
-    const [x, y] = ctr(c), g = X.createRadialGradient(x, y, 0, x, y, pr * 1.9); g.addColorStop(0, 'rgba(127,232,255,0.6)'); g.addColorStop(1, 'rgba(127,232,255,0)');
-    X.fillStyle = g; X.beginPath(); X.arc(x, y, pr * 1.9, 0, 7); X.fill(); X.fillStyle = '#dff9ff'; X.beginPath(); X.arc(x, y, pr * (0.8 + k * 0.25), 0, 7); X.fill();
-    X.fillStyle = '#4fd6ff'; X.beginPath(); X.arc(x, y, pr * (0.55 + k * 0.15), 0, 7); X.fill(); X.fillStyle = '#ffeec8';
+    const [x, y] = ctr(c), g = X.createRadialGradient(x, y, 0, x, y, pr * 1.9); g.addColorStop(0, 'rgba(140,200,220,0.35)'); g.addColorStop(1, 'rgba(140,200,220,0)');
+    X.fillStyle = g; X.beginPath(); X.arc(x, y, pr * 1.9, 0, 7); X.fill(); X.fillStyle = '#d6ecf2'; X.beginPath(); X.arc(x, y, pr * (0.8 + k * 0.15), 0, 7); X.fill();
+    X.fillStyle = '#6fb6cc'; X.beginPath(); X.arc(x, y, pr * (0.55 + k * 0.1), 0, 7); X.fill(); X.fillStyle = '#e6dcc4';
   }
 }
 function drawChompy() {
@@ -412,7 +412,7 @@ function drawChompy() {
   if (T < boostUntil && P.alive) { X.globalAlpha = alpha * 0.3; X.fillStyle = '#b6f03c'; X.beginPath(); X.arc(-dx * R * 0.7, -dy * R * 0.7, R * 0.85, 0, 7); X.fill(); X.beginPath(); X.arc(-dx * R * 1.3, -dy * R * 1.3, R * 0.6, 0, 7); X.fill(); X.globalAlpha = alpha; }
   X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(0, R * 0.95, R * 0.85, R * 0.25, 0, 0, 7); X.fill();
   X.fillStyle = '#4c8a0a'; for (const s of [-1, 1]) { X.beginPath(); X.ellipse(s * R * 0.45, R * 0.88, R * 0.26, R * 0.16, 0, 0, 7); X.fill(); }
-  const g = X.createRadialGradient(-R * 0.35, -R * 0.4, R * 0.1, 0, 0, R * 1.1); g.addColorStop(0, '#e4ff9a'); g.addColorStop(0.55, '#b6f03c'); g.addColorStop(1, '#6fae12');
+  const g = X.createRadialGradient(-R * 0.35, -R * 0.4, R * 0.1, 0, 0, R * 1.1); g.addColorStop(0, '#d9efaa'); g.addColorStop(0.55, '#a5d46a'); g.addColorStop(1, '#6f9a3c');
   X.fillStyle = '#2f5a06'; X.beginPath(); X.arc(0, 0, R + 3, 0, 7); X.fill(); X.fillStyle = g; X.beginPath(); X.arc(0, 0, R, 0, 7); X.fill();
   X.fillStyle = '#5fc21e'; X.beginPath(); X.ellipse(R * 0.2, -R * 1.08, R * 0.32, R * 0.14, -0.6, 0, 7); X.fill(); X.strokeStyle = '#2f5a06'; X.lineWidth = 2; X.beginPath(); X.moveTo(0, -R * 0.95); X.lineTo(R * 0.08, -R * 1.15); X.stroke();
   /* front-facing face: eyes look where Chompy is going, the mouth chomps open and shut */
@@ -439,7 +439,7 @@ function drawChompy() {
 function drawMonster(m) {
   if (!active(m)) return; const [x, y] = pos(m), R0 = M.cs * 0.4, pop = clamp((T - m.born) / 0.3), R = R0 * (0.3 + 0.7 * pop);
   const ending = m.scared && powerUntil - T < 2, blink = ending && Math.floor(T * 8) % 2;
-  const col = m.scared ? (blink ? '#ffffff' : '#4f8dff') : m.col, shiver = m.scared ? rnd(-1.5, 1.5) : 0;
+  const col = m.scared ? (blink ? '#dfe6f0' : '#6f8fcf') : m.col, shiver = m.scared ? rnd(-1.5, 1.5) : 0;
   X.save(); X.translate(x + shiver, y);
   X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(0, R * 0.95, R * 0.8, R * 0.22, 0, 0, 7); X.fill();
   const spikes = 9, rot = T * (m.scared ? 0.5 : 1.6) + m.wob;
