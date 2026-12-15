@@ -20,7 +20,8 @@
      Rose "Power Up" (helps) · GG "3 Monsters" · Finger Heart "+100 Dots" · Rosa "Refill Dots" · Doughnut "10 Monsters"
      Fire / Ice Cream Cone = like GG. Any other gift = power up. Combos multiply (5 GG = 15 monsters).
    Gift monsters carry the sender's name and stay until the level is cleared (they're meant to ruin the run). Host !calm removes them.
-   Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds. Eaten monsters don't come back.
+   No caps on gifts: monsters can fill the maze; power-ups and dots wait for an empty spot when the maze is full.
+   Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds (each one adds 7 s, no maximum). Eaten monsters don't come back.
    Events come from TikFinity (ws://localhost:21213).
    Options: ?host=a,b ?debug=1 ?demo=1 ?reset=1 ?sound=0 ?vol=0.6 ?speed=5 ?likes=100 ?maxsize=23 ?ws=url */
 const C = document.getElementById('c'), X = C.getContext('2d'), W = 1080, H = 1920;
@@ -33,7 +34,7 @@ const SOUND = Q.get('sound') !== '0', VOL = clamp(Number(Q.get('vol') || 0.6), 0
 const BASE_SPEED = clamp(Number(Q.get('speed') || 5), 1, 15), LIKES_PER = Math.max(1, Number(Q.get('likes') || 100));
 const MAXN = Math.max(9, Math.min(31, (Number(Q.get('maxsize') || 23) | 1)));
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-const MX = 40, MY = 495, MW = 1000, MH = 1170, POWER_S = 7, MAX_MONS = 40;
+const MX = 40, MY = 495, MW = 1000, MH = 1170, POWER_S = 7;
 /* columns x rows: taller than wide, like the phone screen */
 const sizeOf = (lv) => { const w = Math.min(MAXN, 15 + 2 * (lv - 1)); return [w, Math.round(w * MH / MW)]; };
 const monCount = (lv) => Math.min(6, lv + 1);
@@ -59,7 +60,7 @@ const ICONS = {}; for (const k of ['rose', 'gg', 'rosa', 'doughnut', 'fingerhear
 
 /* ---------------- state ---------------- */
 const SAVE = 'nyk-chomp-maze-v1';
-let S = { level: 1, seed: (Math.random() * 1e9) | 0, deaths: 0, pend: 0, best: 1, help: {}, followed: [], likeAcc: 0, dots: '' };
+let S = { level: 1, seed: (Math.random() * 1e9) | 0, deaths: 0, pend: 0, pendPel: 0, best: 1, help: {}, followed: [], likeAcc: 0, dots: '' };
 try { if (Q.get('reset') === '1') localStorage.removeItem(SAVE); const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.level) S = Object.assign(S, s); } catch (e) {}
 let M = null, dots = null, eatenAt = null, dotsLeft = 0, dotsTotal = 0, P = null, mons = [], regrowT = 0;
 let powerUntil = 0, boostUntil = 0, readyUntil = 0, levelUp = null, flash = 0, shake = 0, popup = null, nextPopup = rnd(480, 600), helpSay = 0;
@@ -147,10 +148,12 @@ function newMonster(name, by) {
   const m = Object.assign(mover(corner), { col: name ? MON_COLS[hash(name) % MON_COLS.length] : MON_COLS[mons.length % MON_COLS.length], name: name || '', smart: name ? 0.8 : rnd(0.5, 0.62) + Math.min(0.2, S.level * 0.03), scared: false, goneUntil: 0, born: T, wob: rnd(0, 6), until: 0 });
   m.next = monChoose(m); return m;
 }
+let chaseD = null, chaseAt = -1, chaseM = null;
+function chaseMap() { if (chaseAt !== P.c || chaseM !== M) { chaseD = distFrom([P.c]); chaseAt = P.c; chaseM = M; } return chaseD; }
 function monChoose(m) {
   const all = nbs(m.c), cand = all.filter(c => c !== m.prev), opts = cand.length ? cand : all;
   if (m.scared) { let best = opts[0], bd = -1; for (const c of opts) { const d = cdist(c, P.c) + Math.random() * 1.5; if (d > bd) { bd = d; best = c; } } return best; }
-  if (P.alive && Math.random() < m.smart) { const s = bfs(m.c, c => c === P.c); if (s >= 0 && opts.includes(s)) return s; }
+  if (P.alive && Math.random() < m.smart) { const d = chaseMap(); let best = -1, bd = 1e9; for (const c of opts) if (d[c] < bd) { bd = d[c]; best = c; } if (best >= 0) return best; }
   return pick(opts);
 }
 function chompChoose() {
@@ -196,8 +199,9 @@ function addDots(n) {
 }
 let pendT = 0, noPelletT = 0;
 function placePending() {
-  if (!(S.pend > 0) || T - pendT < 0.15) return; pendT = T;
+  if (!(S.pend > 0) && !(S.pendPel > 0) || T - pendT < 0.15) return; pendT = T;
   const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && cdist(c, P.c) >= 2) pool.push(c);
+  for (let i = 0; i < 4 && S.pendPel > 0 && pool.length; i++) { const c = pool.splice(Math.random() * pool.length | 0, 1)[0]; dots[c] = 2; S.pendPel--; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 90, col: '#7fe8ff' }); }
   for (let i = 0; i < 4 && S.pend > 0 && pool.length; i++) { const c = pool.splice(Math.random() * pool.length | 0, 1)[0]; dots[c] = 1; dotsLeft++; S.pend--; const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 30, col: '#e6dcc4', life: 0.6 }); }
 }
 function refillDots() {
@@ -223,7 +227,7 @@ function startLevel(lv) {
   M = makeMaze(S.seed, lv); fillDots(); mons = []; spawnPlayers(); save();
 }
 function startPower(by) {
-  powerUntil = Math.min(T + 20, Math.max(powerUntil, T) + POWER_S); sfx.power();
+  powerUntil = Math.max(powerUntil, T) + POWER_S; sfx.power();
   for (const m of mons) if (active(m) && !m.scared) { m.scared = true; const t = m.c; m.c = m.next; m.next = t; m.p = 1 - m.p; m.prev = -1; }
 }
 function caught(m) {
@@ -244,10 +248,11 @@ function mega(by) {
   say(`🍩 @${by}: MEGA CHOMP! ${n} dots gone`, '#ffe08a');
   if (dotsLeft <= 0 && !(S.pend > 0) && !levelUp) { levelUp = { t: T }; sfx.level(); confetti(170); }
 }
+/* power-ups have no limit: each goes on an empty spot; if the maze has no empty spot, it waits (S.pendPel) and appears as soon as there's room */
 function addPellet() {
-  const far = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && c !== P.c && cdist(c, P.c) >= 4) far.push(c);
-  const pool = far.length ? far : [...dots.keys()].filter(c => dots[c] === 1 && cdist(c, P.c) >= 3);
-  if (!pool.length) return startPower(); const c = pick(pool); if (dots[c] === 1) dotsLeft--; dots[c] = 2;
+  const pool = []; for (let c = 0; c < dots.length; c++) if (dots[c] === 0 && cdist(c, P.c) >= 2) pool.push(c);
+  if (!pool.length) { S.pendPel = (S.pendPel || 0) + 1; return; }
+  const far = pool.filter(c => cdist(c, P.c) >= 4), c = pick(far.length ? far : pool); dots[c] = 2;
   const [x, y] = ctr(c); fx.push({ k: 'ring', x, y, t: T, r: 90, col: '#7fe8ff' });
 }
 
@@ -287,11 +292,11 @@ function onLike(u, n) {
 function shield(u, secs) { P.shield = Math.max(P.shield || 0, T) + secs; P.inv = Math.max(P.inv, P.shield); sfx.life(); say(`🛡️ @${nm(u)} gave Chompy a ${secs}s shield!`, '#bfe6ff'); }
 function onFollow(u) { if (S.followed.includes(u.id)) return; S.followed.push(u.id); if (S.followed.length > 3000) S.followed.splice(0, 500); credit(u, 10); shield(u, 10); }
 function sendMonsters(u, c) {
-  let k = 0; for (let i = 0; i < c && mons.length < MAX_MONS; i++, k++) { const m = newMonster(nm(u)); mons.push(m); const [x, y] = pos(m); fx.push({ k: 'ring', x, y, t: T, r: 120, col: m.col }); }
+  let k = 0; for (let i = 0; i < c; i++, k++) { const m = newMonster(nm(u)); mons.push(m); const [x, y] = pos(m); fx.push({ k: 'ring', x, y, t: T, r: 120, col: m.col }); }
   sfx.monster(); say(k ? `👾 @${nm(u)} sent ${k > 1 ? k + ' monsters' : 'a monster'}!` : `👾 @${nm(u)}: the maze is full of monsters!`, '#ffb36b');
 }
 const GIFTS = [
-  { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); for (let i = 0; i < Math.min(c, 5); i++) addPellet(); say(`🌹 @${nm(u)}: POWER UP!`, '#9fd8e8'); } },
+  { re: /^roses?$/, go: (u, c) => { credit(u, 5 * c); for (let i = 0; i < c; i++) addPellet(); say(`🌹 @${nm(u)}: POWER UP!`, '#9fd8e8'); } },
   { re: /^gg$|^fire$|flame heart|^flame$|ice cream/, go: (u, c) => { credit(u, 3 * c); sendMonsters(u, 3 * c); } },
   { re: /^rosa$/, go: (u, c) => { credit(u, 50 * c); refillDots(); say(`🌷 @${nm(u)} refilled the whole maze! Eat it all again!`, '#ffc6e2'); } },
   { re: /doughnut|donut/, go: (u, c) => { credit(u, 150 * c); sendMonsters(u, 10 * c); } },
@@ -441,16 +446,30 @@ function drawChompy() {
   } else if (P.alive && T < P.shield) { X.strokeStyle = `rgba(160,220,255,${0.6 + Math.sin(T * 8) * 0.3})`; X.lineWidth = 5; X.beginPath(); X.arc(x, y, R * 1.35, 0, 7); X.stroke(); }
 
 }
+/* monster bodies and name tags are drawn once and reused, so hundreds of monsters stay smooth */
+const monSprites = new Map(), tagSprites = new Map();
+function monSprite(col, R) {
+  const key = col + '|' + Math.round(R); let c = monSprites.get(key); if (c) return c;
+  const sz = Math.ceil(R * 2.6); c = document.createElement('canvas'); c.width = c.height = sz; const g = c.getContext('2d'); g.translate(sz / 2, sz / 2);
+  const spikes = 9; g.fillStyle = col; g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 3; g.beginPath();
+  for (let i = 0; i <= spikes * 2; i++) { const a = i * Math.PI / spikes, r2 = i % 2 ? R * 0.82 : R * 1.12; g.lineTo(Math.cos(a) * r2, Math.sin(a) * r2); }
+  g.closePath(); g.fill(); g.stroke(); monSprites.set(key, c); return c;
+}
+function tagSprite(name, fs) {
+  const key = name + '|' + fs; let c = tagSprites.get(key); if (c) return c;
+  const m = document.createElement('canvas').getContext('2d'); m.font = `800 ${fs}px ${FONT}`; const w = Math.ceil(m.measureText('@' + name).width) + 14;
+  c = document.createElement('canvas'); c.width = w; c.height = fs + 14; const g = c.getContext('2d'); g.font = `800 ${fs}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  g.strokeStyle = 'rgba(0,0,0,0.8)'; g.lineWidth = 5; g.strokeText('@' + name, w / 2, c.height / 2); g.fillStyle = '#ffd0a0'; g.fillText('@' + name, w / 2, c.height / 2);
+  if (tagSprites.size > 400) tagSprites.clear(); tagSprites.set(key, c); return c;
+}
 function drawMonster(m) {
   if (!active(m)) return; const [x, y] = pos(m), R0 = M.cs * 0.4, pop = clamp((T - m.born) / 0.3), R = R0 * (0.3 + 0.7 * pop);
   const ending = m.scared && powerUntil - T < 2, blink = ending && Math.floor(T * 8) % 2;
   const col = m.scared ? (blink ? '#dfe6f0' : '#6f8fcf') : m.col, shiver = m.scared ? rnd(-1.5, 1.5) : 0;
   X.save(); X.translate(x + shiver, y);
   X.fillStyle = 'rgba(0,0,0,0.3)'; X.beginPath(); X.ellipse(0, R * 0.95, R * 0.8, R * 0.22, 0, 0, 7); X.fill();
-  const spikes = 9, rot = T * (m.scared ? 0.5 : 1.6) + m.wob;
-  X.fillStyle = col; X.strokeStyle = 'rgba(0,0,0,0.45)'; X.lineWidth = 3; X.beginPath();
-  for (let i = 0; i <= spikes * 2; i++) { const a = rot + i * Math.PI / spikes, rr2 = i % 2 ? R * 0.82 : R * 1.12; X.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2); }
-  X.closePath(); X.fill(); X.stroke();
+  const spr = monSprite(col, R0), k = R / R0, rot = T * (m.scared ? 0.5 : 1.6) + m.wob;
+  X.save(); X.rotate(rot); X.drawImage(spr, -spr.width / 2 * k, -spr.height / 2 * k, spr.width * k, spr.height * k); X.restore();
   X.fillStyle = 'rgba(255,255,255,0.22)'; X.beginPath(); X.arc(-R * 0.25, -R * 0.3, R * 0.35, 0, 7); X.fill();
   const [cx, cy] = P ? pos(P) : [x, y + 1], l = Math.hypot(cx - x, cy - y) || 1, lx = (cx - x) / l, ly = (cy - y) / l;
   for (const s of [-1, 1]) {
@@ -463,7 +482,7 @@ function drawMonster(m) {
   if (m.scared) { for (let i = 0; i <= 6; i++) X.lineTo(-R * 0.35 + i * R * 0.117, R * 0.35 + (i % 2 ? -R * 0.07 : R * 0.07)); }
   else { X.moveTo(-R * 0.3, R * 0.38); X.quadraticCurveTo(0, R * 0.2, R * 0.3, R * 0.38); }
   X.stroke(); X.restore();
-  if (m.name) { X.font = `800 ${Math.max(18, Math.min(24, M.cs * 0.4))}px ${FONT}`; X.textAlign = 'center'; X.textBaseline = 'middle'; outlined('@' + m.name, x, y - R - 16, '#ffd0a0', 'rgba(0,0,0,0.8)', 5); }
+  if (m.name) { const tg = tagSprite(m.name, Math.round(Math.max(18, Math.min(24, M.cs * 0.4)))); X.drawImage(tg, x - tg.width / 2, y - R - 16 - tg.height / 2); }
 }
 function drawFx() {
   for (const p of fx) {
