@@ -356,8 +356,7 @@ function tick(dt) {
     if (P.alive && !levelUp) {
       const [px, py] = pos(P);
       for (const m of mons) { if (!active(m)) continue; const [mx, my] = pos(m); const d = Math.hypot(mx - px, my - py);
-        if (d < M.cs * 0.62) { if (m.scared && !m.eaten) eatMonster(m); else if (T >= P.inv && T - m.born > 0.4) { caught(m); break; } }
-        else if (!m.scared && d < M.cs * 2.2 && T - helpSay > 12 && T >= P.inv) { helpSay = T; P.sayT = T; } }
+        if (d < M.cs * 0.62) { if (m.scared && !m.eaten) eatMonster(m); else if (T >= P.inv && T - m.born > 0.4) { caught(m); break; } } }
       if (mons.some(m => m.eaten)) mons = mons.filter(m => !m.eaten);
     }
   }
@@ -438,10 +437,7 @@ function drawChompy() {
     X.fillStyle = 'rgba(150,220,255,0.45)'; X.beginPath(); X.arc(x, y, R * 1.25, 0, 7); X.fill(); X.strokeStyle = '#e6f8ff'; X.lineWidth = 3; X.stroke();
     X.textAlign = 'center'; X.textBaseline = 'middle'; X.font = `900 ${Math.max(28, R * 1.1)}px ${FONT}`; outlined(`❄️ ${Math.ceil(P.frozenUntil - T)}`, x, y - R - 30, '#e6f8ff', 'rgba(0,0,0,0.85)', 7);
   } else if (P.alive && T < P.shield) { X.strokeStyle = `rgba(160,220,255,${0.6 + Math.sin(T * 8) * 0.3})`; X.lineWidth = 5; X.beginPath(); X.arc(x, y, R * 1.35, 0, 7); X.stroke(); }
-  if (P.alive && P.sayT && T - P.sayT < 1.8 && !levelUp) {
-    const t = 'Help! Comment! ⚡'; X.font = `800 28px ${FONT}`; const w = X.measureText(t).width + 30, bx = clamp(x - w / 2, MX + 6, MX + MW - w - 6), byy = Math.max(MY + 8, y - R - 76);
-    rr(bx, byy, w, 50, 18); X.fillStyle = 'rgba(255,255,255,0.95)'; X.fill(); X.fillStyle = '#1a1a1a'; X.textAlign = 'center'; X.textBaseline = 'middle'; X.fillText(t, bx + w / 2, byy + 26);
-  }
+
 }
 function drawMonster(m) {
   if (!active(m)) return; const [x, y] = pos(m), R0 = M.cs * 0.4, pop = clamp((T - m.born) / 0.3), R = R0 * (0.3 + 0.7 * pop);
