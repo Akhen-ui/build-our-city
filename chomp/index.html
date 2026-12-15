@@ -20,7 +20,7 @@
      Rose "Power Up" (helps) · GG "3 Monsters" · Finger Heart "+100 Dots" · Rosa "Refill Dots" · Doughnut "10 Monsters"
      Fire / Ice Cream Cone = like GG. Any other gift = power up. Combos multiply (5 GG = 15 monsters).
    Gift monsters carry the sender's name and stay until the level is cleared (they're meant to ruin the run). Host !calm removes them.
-   Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds.
+   Power pellet: monsters turn blue and run; Chompy can eat them for a few seconds. Eaten monsters don't come back.
    Events come from TikFinity (ws://localhost:21213).
    Options: ?host=a,b ?debug=1 ?demo=1 ?reset=1 ?sound=0 ?vol=0.6 ?speed=5 ?likes=100 ?maxsize=23 ?ws=url */
 const C = document.getElementById('c'), X = C.getContext('2d'), W = 1080, H = 1920;
@@ -229,7 +229,8 @@ function caught(m) {
   say(m && m.name ? `😵 @${m.name}'s monster got Chompy!` : '😵 Chompy got caught!', '#ff9a9a');
 }
 function eatMonster(m) {
-  const [x, y] = pos(m); m.goneUntil = T + 5; m.gone = true; m.scared = false; sfx.eatMon();
+  /* eaten monsters are gone for good (normal ones come back only with the next level) */
+  const [x, y] = pos(m); m.eaten = true; sfx.eatMon();
   for (let i = 0; i < 26; i++) fx.push({ k: 'p', x, y, vx: rnd(-280, 280), vy: rnd(-320, 60), life: rnd(0.5, 1), t: T, col: m.col, r: rnd(4, 8) });
   floats.push({ x, y, t: T, text: m.name ? `@${m.name}'s monster eaten!` : 'CHOMP!', col: '#7fe8ff' });
 }
@@ -354,8 +355,9 @@ function tick(dt) {
     if (P.alive && !levelUp) {
       const [px, py] = pos(P);
       for (const m of mons) { if (!active(m)) continue; const [mx, my] = pos(m); const d = Math.hypot(mx - px, my - py);
-        if (d < M.cs * 0.62) { if (m.scared) eatMonster(m); else if (T >= P.inv && T - m.born > 0.4) { caught(m); break; } }
+        if (d < M.cs * 0.62) { if (m.scared && !m.eaten) eatMonster(m); else if (T >= P.inv && T - m.born > 0.4) { caught(m); break; } }
         else if (!m.scared && d < M.cs * 2.2 && T - helpSay > 12 && T >= P.inv) { helpSay = T; P.sayT = T; } }
+      if (mons.some(m => m.eaten)) mons = mons.filter(m => !m.eaten);
     }
   }
   for (let i = fx.length - 1; i >= 0; i--) { const p = fx[i]; if (T - p.t > (p.life || 0.8)) { fx.splice(i, 1); continue; } if (p.vx != null) { p.x += p.vx * dt; p.y += p.vy * dt; if (p.k === 'p') p.vy += 700 * dt; if (p.k === 'c') { p.vx *= 0.99; p.a += dt * 6; } } }
