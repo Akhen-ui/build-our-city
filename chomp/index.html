@@ -38,6 +38,8 @@ const MX = 40, MY = 495, MW = 1000, MH = 1170, POWER_S = 7, MAX_MONS = 40;
 const sizeOf = (lv) => { const w = Math.min(MAXN, 15 + 2 * (lv - 1)); return [w, Math.round(w * MH / MW)]; };
 const monCount = (lv) => Math.min(6, lv + 1);
 /* 10% slower than before: 3.6 at level 1, up to 4.86 */
+/* everyone (Chompy and monsters) moves 25% slower so levels last longer */
+const GAME_SPEED = 0.75;
 const monSpeed = (lv) => 0.9 * Math.min(5.4, 4.0 + 0.2 * (lv - 1));
 let T = 0;
 
@@ -345,11 +347,11 @@ function tick(dt) {
     for (const m of mons) {
       if (!active(m)) continue;
       if (m.gone) { m.gone = false; const cn = M.corners.slice().sort((a, b) => cdist(b, P.c) - cdist(a, P.c))[0]; Object.assign(m, mover(cn), { scared: false, born: T }); m.next = monChoose(m); }
-      advance(m, monSpeed(S.level) * (m.scared ? 0.55 : m.name ? 1.08 : 1), dt, null, monChoose);
+      advance(m, GAME_SPEED * monSpeed(S.level) * (m.scared ? 0.55 : m.name ? 1.08 : 1), dt, null, monChoose);
     }
     if (P.alive && T >= P.frozenUntil) {
       if (P.next === P.c) P.next = chompChoose();
-      const sp = BASE_SPEED * (T < boostUntil ? 1.45 : 1) * (T < powerUntil ? 1.1 : 1);
+      const sp = GAME_SPEED * BASE_SPEED * (T < boostUntil ? 1.45 : 1) * (T < powerUntil ? 1.1 : 1);
       advance(P, sp, dt, chompArrive, chompChoose);
       const [ax, ay] = ctr(P.c), [bx, by] = ctr(P.next); if (P.next !== P.c) { const l = Math.hypot(bx - ax, by - ay); P.dir = [(bx - ax) / l, (by - ay) / l]; }
     }
